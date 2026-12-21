@@ -45,8 +45,19 @@ jobs:
             FORCE=""; [ "$EVENT" = "workflow_dispatch" ] && FORCE="?force=1"
             RES=$(curl -s "${APP_URL}/api/cron/daily${FORCE}" -H "$AUTH" --max-time 60)
             echo "Daily scan: $RES" | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "$RES" | python3 -c "import json,sys;sys.exit(0 if json.load(sys.stdin).get('ok') else 1)"
-            exit $?
+            echo "$RES" | python3 -c "import json,sys;sys.exit(0 if json.load(sys.stdin).get('ok') else 1)" || exit 1
+            # Vercel stops a function calling its own site after ~4 hops, so a
+            # scan's chain of steps stalls every few niches. Each call from here
+            # starts a fresh chain: keep calling every minute while any scan
+            # (the daily one or anyone's own) is running, for up to 55 minutes.
+            for i in $(seq 1 55); do
+              RUNNING=$(echo "$RES" | python3 -c "import json,sys;print(json.load(sys.stdin).get('running',0))" 2>/dev/null || echo 0)
+              [ "$RUNNING" -gt 0 ] || break
+              sleep 60
+              RES=$(curl -s "${APP_URL}/api/cron/daily" -H "$AUTH" --max-time 60 || echo '{}')
+              echo "$(date -u +%H:%M) $RES"
+            done
+            exit 0
           fi
 
           # Run by hand for named niches: scan just those, here, one at a time.

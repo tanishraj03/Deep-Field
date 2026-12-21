@@ -17,7 +17,14 @@ import { store } from "@/lib/store";
  * scans one niche, records it, then starts the next step itself. The chain is
  * authorised by a signed, short-lived token naming the job and its owner,
  * and every step runs with that owner's keys, as a scan started from the
- * page always has. The page only reads the job to show progress.
+ * page always has.
+ *
+ * Vercel's recursion protection stops a chain of a function calling its own
+ * site after ~4 hops from the request that began it (HTTP 508), so a chain
+ * alone never finishes 21 items. Any request from outside carries a stalled
+ * job on with a fresh chain (resume): the GitHub workflow calls the daily
+ * route every minute while scans run, and an open page's progress poll does
+ * the same for its owner's scan.
  */
 
 export interface JobItem { id: string; label: string }
@@ -49,7 +56,13 @@ export const SYSTEM_UID = "system";
 /** A step that hasn't reported back in this long has died (a crash or a time limit): the job can be resumed. */
 export const STALL_MS = 6 * 60_000;
 
-export const isStalled = (j: ScanJob) => j.status === "running" && Date.now() - Date.parse(j.updatedAt) > STALL_MS;
+/**
+ * Stalled: the next step couldn't be started (kickError: Vercel's recursion
+ * protection answers 508 once a chain of steps has run ~4 hops from the
+ * request that began it), or nothing has reported back in STALL_MS.
+ * Either way, any request from outside the chain can carry it on (resume).
+ */
+export const isStalled = (j: ScanJob) => j.status === "running" && (!!j.kickError || Date.now() - Date.parse(j.updatedAt) > STALL_MS);
 
 /**
  * A step gives up on its item after this long and moves on to the next. A
@@ -121,8 +134,9 @@ export async function startSystemJob(requestOrigin: string): Promise<ScanJob> {
 }
 
 /** Carry on with a stalled job from the item it stopped at. */
-async function resume(job: ScanJob, origin: string): Promise<ScanJob> {
-  const resumed = { ...job, origin, updatedAt: new Date().toISOString() };
+export async function resume(job: ScanJob, requestOrigin: string): Promise<ScanJob> {
+  const origin = siteOrigin(requestOrigin);
+  const resumed = { ...job, origin, updatedAt: new Date().toISOString(), kickError: undefined };
   await store.set(jobKey(job.uid), resumed);
   await kick(resumed);
   return resumed;
@@ -132,12 +146,13 @@ async function resume(job: ScanJob, origin: string): Promise<ScanJob> {
  * The watchdog: resume every scan that stalled in the last day, with no one
  * needing to press anything. The daily cron calls it on each wake.
  */
-export async function resumeStalled(requestOrigin: string): Promise<number> {
+export async function resumeStalled(requestOrigin: string): Promise<{ resumed: number; running: number }> {
   const origin = siteOrigin(requestOrigin);
-  const jobs = (await store.list<ScanJob>("scanjob:")).map((d) => d.value);
-  const stalled = jobs.filter((j) => j && isStalled(j) && Date.now() - Date.parse(j.startedAt) < RESUME_WITHIN_MS);
+  const jobs = (await store.list<ScanJob>("scanjob:")).map((d) => d.value)
+    .filter((j) => j?.status === "running" && Date.now() - Date.parse(j.startedAt) < RESUME_WITHIN_MS);
+  const stalled = jobs.filter(isStalled);
   await Promise.all(stalled.map((j) => resume(j, origin)));
-  return stalled.length;
+  return { resumed: stalled.length, running: jobs.length };
 }
 
 /**

@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { withUser } from "@/lib/auth";
 import { NICHE_BY_ID } from "@/lib/niches";
 import { track } from "@/lib/platform";
-import { getJob, isStalled, scanBlocked, startJob, type ScanJob } from "@/lib/scan-jobs";
+import { getJob, isStalled, resume, scanBlocked, startJob, type ScanJob } from "@/lib/scan-jobs";
 
 export const dynamic = "force-dynamic";
 
@@ -11,9 +11,17 @@ const view = (j: ScanJob | null) => j && {
   items: j.items, results: j.results,
 };
 
-/** Your latest scan job and how far it got. The page polls this. */
-export async function GET() {
-  return withUser(async (user) => NextResponse.json({ ok: true, job: view(await getJob(user.id)) }));
+/**
+ * Your latest scan job and how far it got. The page polls this, and a poll
+ * also carries on a stalled scan: a step can't always start the next one
+ * (see lib/scan-jobs.ts), and a request from the page starts a fresh chain.
+ */
+export async function GET(req: NextRequest) {
+  return withUser(async (user) => {
+    let job = await getJob(user.id);
+    if (job && isStalled(job) && Date.now() - Date.parse(job.startedAt) < 24 * 60 * 60_000) job = await resume(job, req.nextUrl.origin);
+    return NextResponse.json({ ok: true, job: view(job) });
+  });
 }
 
 /** Start a scan that runs on the server: { niches: string[], signals?: boolean }. Resumes a stalled one. */

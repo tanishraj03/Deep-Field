@@ -29,12 +29,14 @@ export async function GET(req: NextRequest) {
   const fromVercel = (req.headers.get("user-agent") ?? "").startsWith("vercel-cron");
   const claim = force ? { due: true, reason: "Run by hand." } : await claimDue(Date.now(), fromVercel ? VERCEL_CRON_EARLY_MINUTES : 0);
   const job = claim.due ? await startSystemJob(req.nextUrl.origin) : null;
-  const resumed = await resumeStalled(req.nextUrl.origin).catch((e) => {
+  const { resumed, running } = await resumeStalled(req.nextUrl.origin).catch((e) => {
     console.error("Resuming stalled scans failed:", e);
-    return 0;
+    return { resumed: 0, running: 0 };
   });
+  // `running` tells the GitHub workflow whether to keep calling (it carries
+  // scans past Vercel's ~4-hop chain limit; see lib/scan-jobs.ts).
   return NextResponse.json({
-    ok: true, started: !!job, reason: claim.reason, resumed,
+    ok: true, started: !!job, reason: claim.reason, resumed, running,
     ...(job && { job: { id: job.id, items: job.items.length } }),
   });
 }
