@@ -41,6 +41,37 @@ export interface Post {
   authorId?: string;
   /** The language the platform says it's in: YouTube's spoken-language code ("hi", "en-IN"). */
   lang?: string;
+  /**
+   * Set when this post is an entry on a platform's trending list (X, Google
+   * searches, YouTube trending, Wikipedia most-read, news front pages,
+   * Bluesky, Instagram Reels audio) rather than a post found by reading.
+   */
+  trend?: TrendMark;
+  /** The platform's own category id (YouTube's videoCategoryId), for routing to a niche. */
+  category?: string;
+}
+
+/** A place on a trending list, with the platform's own numbers. */
+export interface TrendMark {
+  /** "#4 trending on X in India", "200K+ searches", "266,300 views yesterday". */
+  label: string;
+  /** Position on the list, when it is ranked. */
+  rank?: number;
+  /** The platform's count: posts on X, searches, pageviews, outlets. */
+  volume?: number;
+  /** Climbing the list over the last hours (X). */
+  rising?: boolean;
+  /** Hours on the list so far (X). */
+  hoursOn?: number;
+}
+
+/** One platform a topic is trending on, for the topic page and cards. */
+export interface TrendLine {
+  source: SourceId;
+  region: RegionCode;
+  label: string;
+  /** For ordering: the platform's count, or a rank-derived stand-in. */
+  weight: number;
 }
 
 export type Sentiment = "positive" | "negative" | "mixed" | "neutral";
@@ -77,6 +108,8 @@ export interface Topic {
   firstSeen?: string;
   /** When its newest thread was posted: a topic with nothing recent leaves the feed (lib/view.ts isCurrent). Older summaries lack it. */
   latestAt?: string;
+  /** Every platform it is trending on, strongest first (score.ts trendLines). */
+  trending?: TrendLine[];
   /** The language most of its threads are in, when not English (lib/language.ts). */
   language?: string;
   /** The title as it was before translation into English. */
@@ -103,6 +136,10 @@ export interface TopicVerdict {
   score: number;
   /** The two or three facts that decided it, plainly worded. */
   reasons: string[];
+  /** What could make it flop, kept apart from the reasons so they never argue with the call. */
+  risks?: string[];
+  /** The score's parts, each out of its own maximum (score.ts OPPORTUNITY). */
+  parts?: { attention: number; momentum: number; reach: number; crowding: number };
 }
 
 export interface TopicMetrics {
@@ -206,6 +243,12 @@ export interface Signal {
   value: number;
   niche: string | null;
   context?: string;
+  /** Posts on X, searches, pageviews or outlets, when the platform gives a count. */
+  volume?: number;
+  /** Climbing the list over the last hours (X). */
+  rising?: boolean;
+  /** Hours on the list so far (X). */
+  hoursOn?: number;
 }
 
 /** One sound on CreatorDB's weekly chart of trending Instagram Reels audio. */
@@ -246,6 +289,8 @@ export interface SignalsScan {
   instagramAudio?: { week: string | null; url: string; items: InstagramAudio[] };
   /** Spotify India's daily top songs, the closest free signal for Indian Reels audio. Missing on older scans. */
   indiaAudio?: { date: string | null; url: string; items: IndiaSong[] };
+  /** YouTube's trending videos in India and the US, each with the niche it was routed to. Missing on older scans. */
+  videos?: { post: Post; niche: string | null }[];
 }
 
 /* ───────────── Explore ───────────── */

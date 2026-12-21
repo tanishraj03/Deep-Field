@@ -194,7 +194,7 @@ export async function learning(): Promise<Learning> {
 function nudged(t: Topic, l: NicheLearning | undefined): Topic {
   if (!l?.bias || !t.verdict) return t;
   const score = clamp(t.verdict.score + l.bias, 0, 100);
-  return { ...t, verdict: { call: callOf(score), score, reasons: [l.reasons[0], ...t.verdict.reasons].slice(0, 4) } };
+  return { ...t, verdict: { ...t.verdict, call: callOf(score), score, reasons: [l.reasons[0], ...t.verdict.reasons].slice(0, 4) } };
 }
 
 /** Apply what has been learned to scans as they are read. Cheap: one pass, no I/O. */

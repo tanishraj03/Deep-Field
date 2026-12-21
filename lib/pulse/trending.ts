@@ -1,23 +1,21 @@
 import { completeJSON } from "@/lib/ai/client";
 import { backgroundModels } from "@/lib/ai/models";
 import { NICHE_BY_ID, NICHES } from "@/lib/niches";
-import type { InstagramAudio, Post, Signal, SignalsScan, SourceId } from "@/lib/types";
+import type { InstagramAudio, Post, Signal, SignalsScan, SourceId, TrendLine } from "@/lib/types";
+import { compact } from "@/lib/utils";
 
 /**
- * What's trending off Reddit (X, Google searches, Google News, Wikipedia,
- * Bluesky, Mastodon, Instagram Reels audio) as evidence inside each niche.
+ * What's trending right now, as the backbone of every niche.
  *
- * The signals scan reads those trend lists once per run. Each item is routed
- * to the niche a creator would make it for, by a model (keyword guessing
- * routed a third of them, and almost nothing from X, whose trends are
- * hashtags and names). Each niche scan then hands its trends to the model
- * alongside its Reddit, YouTube and Hacker News posts, so a trend joins the
- * conversation it belongs to, or stands as one of its own; and a topic that
- * is trending on other platforms scores higher for it.
+ * The signals scan reads the trending lists once per run: X (India and
+ * worldwide, with post counts and whether each is climbing), Google searches,
+ * YouTube trending (India and US), Wikipedia's most-read, Google News front
+ * pages, Bluesky, Mastodon and Instagram Reels audio. A model routes each
+ * item to the niche a creator would make it for. Each niche scan then hands
+ * its trends to the model alongside its Reddit, YouTube and Hacker News posts,
+ * so a trend joins the conversation it is about or stands as its own topic,
+ * and scoring (score.ts) weighs what each platform reports.
  */
-
-/** Sources that are trend lists, not posts with their own reaction counts. */
-export const TREND_SOURCES = new Set<SourceId>(["x", "google-trends", "news", "wikipedia", "bluesky", "mastodon", "instagram"]);
 
 /** A niche scan uses the signals only while they still describe today. */
 const SIGNALS_FRESH_MS = 36 * 3_600_000;
@@ -30,6 +28,7 @@ Rules:
 - Pick the single best niche id from the list. Leave an item out when no creator in any of these niches would make content about it (foreign-language trends you cannot place, fan-account birthday tags, spam, political slogans with no wider story).
 - Hashtags and names count: "#AUSvNZ" is cricket, so sports; a film or actor is entertainment; a phone or AI model is tech-ai; a stock, bank or budget story is money.
 - News and current affairs go to "news" unless they clearly belong to a more specific niche.
+- Videos go to the niche of what the video is about (a film trailer: entertainment; a match highlight: sports; a song: music; a vlog: life).
 - Reels audio goes to the niche of the Reels format it is used for (outfit reveals: fashion; workouts: fitness), or "music" when the format is general.`;
 
 function classifyUser(items: { title: string; where: string }[]): string {
@@ -39,45 +38,77 @@ function classifyUser(items: { title: string; where: string }[]): string {
 
 const audioTitle = (a: InstagramAudio) => `"${a.song}" by ${a.artist}${a.trend ? `, used for ${a.trend} Reels` : ""}`;
 
+type RoutedAudio = InstagramAudio & { niche?: string | null };
+
 /**
- * Route every signal and Reels sound to a niche with a model. Keeps each
- * item's keyword guess when no model is available or it fails.
+ * YouTube files every video under a category, so trending videos need no
+ * model: the niches' own categories, plus the few no niche claims.
  */
-export async function classifyTrends(signals: Signal[], audio: InstagramAudio[] = []): Promise<{ signals: Signal[]; audio: (InstagramAudio & { niche?: string | null })[]; model: string | null }> {
+const VIDEO_NICHE = new Map<string, string>([
+  ...NICHES.filter((n) => n.youtubeCategory).map((n) => [n.youtubeCategory!, n.id] as [string, string]),
+  ["1", "entertainment"], ["27", "education"], ["19", "travel"], ["15", "life"], ["29", "news"],
+]);
+
+/** Items per model request: small enough for the free tiers' request limits. */
+const BATCH = 80;
+/** Routing stops here and leaves the rest to keywords, so the signals step stays inside its time budget. */
+const ROUTING_BUDGET_MS = 120_000;
+
+/**
+ * Route every signal and Reels sound to a niche with a model, in batches,
+ * trying each available model in turn; anything not routed keeps its
+ * keyword guess. Trending videos go by YouTube's own category.
+ */
+export async function classifyTrends(signals: Signal[], audio: InstagramAudio[] = [], videos: Post[] = []): Promise<{
+  signals: Signal[]; audio: RoutedAudio[]; videos: { post: Post; niche: string | null }[]; model: string | null;
+}> {
+  const routedVideos = videos.map((post) => ({ post, niche: (post.category && VIDEO_NICHE.get(post.category)) || null }));
   const items = [
     ...signals.map((s) => ({ title: s.title + (s.context ? ` (${s.context.slice(0, 80)})` : ""), where: s.measure })),
     ...audio.map((a) => ({ title: audioTitle(a), where: `#${a.rank} trending Instagram Reels audio` })),
   ];
-  if (!items.length) return { signals, audio, model: null };
-  for (const slot of backgroundModels().slice(0, 2)) {
-    try {
-      const { data, model } = await completeJSON<{ items?: { i?: unknown; n?: unknown }[] }>(slot.id, CLASSIFY_SYSTEM, classifyUser(items), 6000);
-      const niche = new Map<number, string>();
-      for (const x of data.items ?? []) {
-        const i = Number(x.i);
-        if (Number.isInteger(i) && i >= 0 && i < items.length && typeof x.n === "string" && NICHE_BY_ID.has(x.n)) niche.set(i, x.n);
+  const niche = new Map<number, string>();
+  const done = new Set<number>();
+  let model: string | null = null;
+  const started = Date.now();
+  const slots = backgroundModels();
+  for (let b = 0; b < items.length; b += BATCH) {
+    const batch = items.slice(b, b + BATCH);
+    for (const slot of slots) {
+      if (Date.now() - started > ROUTING_BUDGET_MS) break;
+      try {
+        const r = await completeJSON<{ items?: { i?: unknown; n?: unknown }[] }>(slot.id, CLASSIFY_SYSTEM, classifyUser(batch), 3000);
+        let placed = 0;
+        for (const x of r.data.items ?? []) {
+          const i = Number(x.i);
+          if (Number.isInteger(i) && i >= 0 && i < batch.length && typeof x.n === "string" && NICHE_BY_ID.has(x.n)) { niche.set(b + i, x.n); placed++; }
+        }
+        // An answer placing almost nothing is a failed answer, not a verdict on the trends.
+        if (placed < batch.length / 5) continue;
+        for (let i = 0; i < batch.length; i++) done.add(b + i);
+        model ??= r.model;
+        break;
+      } catch (e) {
+        console.error(`Routing trends with ${slot.id} failed:`, (e as Error).message);
       }
-      // An answer placing almost nothing is a failed answer, not a verdict on the trends.
-      if (niche.size < items.length / 5) continue;
-      // Items the model left out belong to no niche.
-      return {
-        signals: signals.map((s, i) => ({ ...s, niche: niche.get(i) ?? null })),
-        audio: audio.map((a, j) => ({ ...a, niche: niche.get(signals.length + j) ?? null })),
-        model,
-      };
-    } catch (e) {
-      // Try the next model; the keyword guesses stand if none answers.
-      console.error(`Routing trends with ${slot.id} failed:`, (e as Error).message);
     }
   }
-  return { signals, audio, model: null };
+  // A routed batch's leftovers belong to no niche; an unrouted batch keeps its keyword guesses.
+  const pick = (i: number, guess: string | null | undefined) => (done.has(i) ? niche.get(i) ?? null : guess ?? null);
+  const a0 = signals.length;
+  return {
+    signals: signals.map((s, i) => ({ ...s, niche: pick(i, s.niche) })),
+    audio: audio.map((a, j) => ({ ...a, niche: pick(a0 + j, null) })),
+    videos: routedVideos,
+    model,
+  };
 }
 
 /**
- * A niche's trends as posts for its scan. They carry no reaction counts of
- * their own (a trend list gives a position, not a count), so they never
- * inflate a topic's reaction; what they add is the evidence that the
- * conversation has reached another platform, which scores.trendBoost counts.
+ * A niche's trends as posts for its scan. List entries (X, searches,
+ * Wikipedia, news, Bluesky, Reels audio) carry no reaction counts of their
+ * own, so they never inflate a topic's reaction; trending videos are real
+ * posts with YouTube's counts. Each carries its place on the list (trend).
  */
 export function trendPosts(scan: SignalsScan | null, niche: string, now = Date.now()): Post[] {
   if (!scan || now - Date.parse(scan.scannedAt) > SIGNALS_FRESH_MS) return [];
@@ -88,55 +119,77 @@ export function trendPosts(scan: SignalsScan | null, niche: string, now = Date.n
       id: `trend:${s.id}`, source: s.source, title: s.title, url: s.url,
       community: s.measure, region: s.region, createdAt: at, measured: true,
       snippet: s.context,
+      trend: { label: s.measure, rank: rankOf(s.measure), volume: s.volume, rising: s.rising, hoursOn: s.hoursOn },
     }));
-  const audio = (scan.instagramAudio?.items ?? []) as (InstagramAudio & { niche?: string | null })[];
+  const audio = (scan.instagramAudio?.items ?? []) as RoutedAudio[];
   const fromAudio = audio
     .filter((a) => a.niche === niche)
-    .map((a): Post => ({
-      id: `trend:igaudio:${a.rank}:${a.song.toLowerCase()}`, source: "instagram", title: audioTitle(a),
-      url: scan.instagramAudio!.url, community: `#${a.rank} trending Reels audio${a.reels ? `, ${a.reels} Reels` : ""}`,
-      region: "GLOBAL", createdAt: at, measured: true,
-    }));
-  return [...fromSignals, ...fromAudio];
+    .map((a): Post => {
+      const label = `#${a.rank} trending Reels audio${a.reels ? `, ${a.reels} Reels` : ""}`;
+      return {
+        id: `trend:igaudio:${a.rank}:${a.song.toLowerCase()}`, source: "instagram", title: audioTitle(a),
+        url: scan.instagramAudio!.url, community: label, region: "GLOBAL", createdAt: at, measured: true,
+        trend: { label, rank: a.rank },
+      };
+    });
+  const fromVideos = (scan.videos ?? []).filter((v) => v.niche === niche).map((v) => v.post);
+  return [...fromSignals, ...fromAudio, ...fromVideos];
 }
 
-const isTrend = (p: Post) => p.id.startsWith("trend:");
+/** "#4 trending on X…" → 4. */
+function rankOf(label: string): number | undefined {
+  const m = /^#(\d+)\b/.exec(label);
+  return m ? Number(m[1]) : undefined;
+}
 
-/** A top-10 position on a ranked list ("#4 trending on X in India"). */
-const topTen = (p: Post) => {
-  const m = /^#(\d+)\b/.exec(p.community);
-  return m ? Number(m[1]) <= 10 : false;
-};
-
-const PLATFORM: Partial<Record<SourceId, string>> = {
-  x: "X", "google-trends": "Google searches", news: "Google News", wikipedia: "Wikipedia",
-  bluesky: "Bluesky", mastodon: "Mastodon", instagram: "Instagram Reels",
-};
+/** Sources whose posts are trending-list entries rather than read posts. */
+export const LIST_SOURCES = new Set<SourceId>(["x", "google-trends", "news", "wikipedia", "bluesky", "mastodon", "instagram"]);
 
 /**
- * How far a topic has spread beyond its threads: one entry per platform it
- * is trending on, strongest position first, for scoring and for the reason
- * shown on the card ("#4 trending on X in India").
+ * Every platform a topic is trending on, one line each with the platform's
+ * own numbers, strongest first. YouTube's line sums its trending videos;
+ * the others take their best placed entry.
  */
-export function trendEvidence(posts: Post[]): { platforms: number; topTen: number; lines: string[] } {
-  const best = new Map<SourceId, Post>();
+export function trendLines(posts: Post[]): TrendLine[] {
+  const best = new Map<string, Post>();
+  const videos = posts.filter((p) => p.source === "youtube" && p.trend);
   for (const p of posts) {
-    if (!isTrend(p) || !TREND_SOURCES.has(p.source)) continue;
-    const had = best.get(p.source);
-    if (!had || (topTen(p) && !topTen(had))) best.set(p.source, p);
+    if (!p.trend || p.source === "youtube") continue;
+    const key = `${p.source}:${p.region}`;
+    const had = best.get(key);
+    if (!had || weightOf(p) > weightOf(had)) best.set(key, p);
   }
-  const list = [...best.values()];
-  return {
-    platforms: list.length,
-    topTen: list.filter(topTen).length,
-    // Measures that already name their platform ("#4 trending on X in India")
-    // read as they are; the rest get it ("Google searches: 2000+ searches").
-    lines: list.map((p) => (/trending on|Reels/.test(p.community) ? p.community : `${PLATFORM[p.source] ?? p.source}: ${p.community}`)),
-  };
+  const lines: TrendLine[] = [...best.values()].map((p) => ({ source: p.source, region: p.region, label: lineLabel(p), weight: weightOf(p) }));
+  for (const region of ["IN", "GLOBAL"] as const) {
+    const vs = videos.filter((v) => v.region === region);
+    if (!vs.length) continue;
+    const views = vs.reduce((a, v) => a + (v.views ?? 0), 0);
+    const top = Math.min(...vs.map((v) => v.trend!.rank ?? 99));
+    lines.push({
+      source: "youtube", region,
+      label: `${vs.length} trending YouTube ${vs.length === 1 ? "video" : "videos"} ${region === "IN" ? "in India" : "in the US"} (best #${top}), ${compact(views)} views`,
+      weight: views / 10 + (100 - top) * 1000,
+    });
+  }
+  return lines.sort((a, b) => b.weight - a.weight);
 }
 
-/** Heat points for trending elsewhere: 9 a platform, 4 more for a top-10 spot, at most 26. */
-export function trendBoost(posts: Post[]): number {
-  const e = trendEvidence(posts);
-  return Math.min(26, e.platforms * 9 + e.topTen * 4);
+const PLATFORM: Partial<Record<SourceId, string>> = {
+  "google-trends": "Google", news: "Google News", wikipedia: "Wikipedia", mastodon: "Mastodon",
+};
+
+function lineLabel(p: Post): string {
+  const l = p.trend!.label;
+  const where = p.region === "IN" ? " in India" : "";
+  if (p.source === "google-trends") return `${l} on Google${p.region === "IN" ? " in India" : " in the US"}`;
+  if (p.source === "wikipedia") return `Wikipedia: ${l}${where}`;
+  if (p.source === "news") return `Google News${p.region === "IN" ? " India" : ""}: ${l}`;
+  if (/trending on|Reels/.test(l)) return l;
+  return `${PLATFORM[p.source] ?? p.source}: ${l}`;
+}
+
+/** A comparable strength for one list entry: its count when there is one, else its rank. */
+function weightOf(p: Post): number {
+  const t = p.trend!;
+  return (t.volume ?? 0) + (t.rank ? (100 - t.rank) * 1000 : 0);
 }

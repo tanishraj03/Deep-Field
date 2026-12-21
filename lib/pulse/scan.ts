@@ -17,7 +17,7 @@ import { store } from "@/lib/store";
 import { approvedCommunities, withApproved } from "@/lib/suggestions";
 import type { CommunityVolume, NicheScan, Post, Signal, SignalsScan, SourceRun, Topic, WebMentions } from "@/lib/types";
 import { pool, shortQuery } from "@/lib/utils";
-import { attachLeftovers, clusterByRules, clusterWithAI, type Draft } from "./cluster";
+import { attachLeftovers, clusterByRules, clusterWithAI, keepStrongTrends, type Draft } from "./cluster";
 import { buildTopics, fadeWithAge, rankCalls, recencyWeight, rescore } from "./score";
 import { classifyTrends, trendPosts } from "./trending";
 import { buildCreators } from "./creators";
@@ -28,7 +28,7 @@ export const summaryKey = (niche: string) => `summary:${niche}`;
 export const SIGNALS_KEY = "signals";
 
 /** Bump when scoring changes, so stored summaries are re-scored from their full scans. */
-const SCORE_VERSION = 9;
+const SCORE_VERSION = 10;
 
 /**
  * A scan cut down to what the Pulse board shows, no posts, angles or
@@ -72,6 +72,14 @@ function rank(p: Post): number {
  * Left in, they top every niche.
  */
 export const RECURRING = /\b(daily|weekly|monthly)\b.*\b(thread|megathread)\b|\bmega ?thread\b|simple questions|promotional content|self[- ]promo|\b(rate|moronic) monday\b|what are you (reading|watching|listening)/i;
+
+/** For models with small request limits: the 25 strongest trends and the 45 strongest posts. */
+function compactForSmallModels(selected: Post[]): Post[] {
+  const strength = (p: Post) => (p.trend?.volume ?? 0) + (p.trend?.rank ? (100 - p.trend.rank) * 1000 : 0);
+  const trends = selected.filter((p) => p.trend).sort((a, b) => strength(b) - strength(a)).slice(0, 25);
+  const rest = selected.filter((p) => !p.trend).slice(0, 45);
+  return [...rest, ...trends];
+}
 
 /** Keep the strongest posts, without letting one region crowd out the other. */
 function selectForClustering(posts: Post[]): Post[] {
@@ -195,7 +203,7 @@ export async function scanNiche(nicheId: string, opts: { ai?: boolean } = {}): P
 
   // 4. YouTube trending in this category, India and US.
   if (niche.youtubeCategory) {
-    if (!yt.hasYouTube()) {
+    if (!yt.hasYouTubeTrending()) {
       sources.push({ source: "YouTube", ok: false, count: 0, note: "Add YOUTUBE_API_KEY to include trending videos" });
     } else {
       const got: Post[] = [];
@@ -233,9 +241,12 @@ export async function scanNiche(nicheId: string, opts: { ai?: boolean } = {}): P
   const slots = opts.ai === false ? [] : backgroundModels();
   if (slots.length && selected.length) {
     const failures: string[] = [];
-    for (const slot of slots.slice(0, 3)) {
+    for (const slot of slots) {
+      // Groq's free tier takes ~7K tokens a minute: send it the strongest
+      // trends and posts only, and ask for a shorter answer.
+      const small = slot.provider === "groq";
       try {
-        const r = await clusterWithAI(slot.id, niche.label, selected);
+        const r = await clusterWithAI(slot.id, niche.label, small ? compactForSmallModels(selected) : selected, small ? 2500 : 8000);
         if (r.drafts.length) { drafts = r.drafts; model = r.model; break; }
         failures.push(`${slot.label}: no usable topics`);
       } catch (e) {
@@ -249,7 +260,7 @@ export async function scanNiche(nicheId: string, opts: { ai?: boolean } = {}): P
   lap("clustering");
   const groupedBy = drafts.length ? "ai" : "rules";
   if (!drafts.length) drafts = clusterByRules(selected);
-  drafts = attachLeftovers(drafts, [...posts.values()]);
+  drafts = keepStrongTrends(attachLeftovers(drafts, [...posts.values()]), [...posts.values()]);
 
   const topics = buildTopics(niche.id, drafts, posts, groupedBy, previous);
   const translated = await translateTopics(topics, slots);
@@ -352,9 +363,24 @@ export async function scanSignals(): Promise<SignalsScan> {
   });
   if (indiaAudio) sources.push({ source: "Spotify India chart (kworb)", ok: true, count: indiaAudio.items.length });
 
+  // YouTube's trending videos, India and US, across every category: the
+  // biggest single read of what people are watching right now.
+  const videos: Post[] = [];
+  if (yt.hasYouTubeTrending()) {
+    for (const geo of ["IN", "US"] as const) {
+      try {
+        const got = await yt.mostPopular(geo, undefined, 50);
+        videos.push(...got);
+        sources.push({ source: `YouTube trending ${geo === "IN" ? "India" : "US"}`, ok: true, count: got.length });
+      } catch (e) {
+        sources.push({ source: `YouTube trending ${geo === "IN" ? "India" : "US"}`, ok: false, count: 0, note: errMessage(e) });
+      }
+    }
+  }
+
   // Route every trend to the niche it belongs in, so niche scans can use it (lib/pulse/trending.ts).
-  const routed = await classifyTrends(signals, instagramAudio?.items ?? []);
-  const placed = routed.signals.filter((s) => s.niche).length + routed.audio.filter((a) => a.niche).length;
+  const routed = await classifyTrends(signals, instagramAudio?.items ?? [], videos);
+  const placed = routed.signals.filter((s) => s.niche).length + routed.audio.filter((a) => a.niche).length + routed.videos.filter((v) => v.niche).length;
   sources.push({
     source: "Trends routed to niches", ok: !!routed.model, count: placed,
     note: routed.model ? undefined : "No AI model answered, so trends were routed by keywords",
@@ -363,6 +389,7 @@ export async function scanSignals(): Promise<SignalsScan> {
   const scan: SignalsScan = {
     scannedAt: new Date().toISOString(), signals: routed.signals, sources,
     instagramAudio: instagramAudio && { ...instagramAudio, items: routed.audio }, indiaAudio,
+    videos: routed.videos,
   };
   await store.set(SIGNALS_KEY, scan);
   invalidate();

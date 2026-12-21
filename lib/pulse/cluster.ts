@@ -24,9 +24,9 @@ interface ModelTopic {
   questions?: unknown; angles?: unknown; posts?: unknown;
 }
 
-export async function clusterWithAI(modelId: string, nicheLabel: string, posts: Post[]) {
+export async function clusterWithAI(modelId: string, nicheLabel: string, posts: Post[], maxTokens = 8000) {
   const { data, model } = await completeJSON<{ topics?: ModelTopic[] }>(
-    modelId, CLUSTER_SYSTEM, clusterUser(nicheLabel, posts), 8000,
+    modelId, CLUSTER_SYSTEM, clusterUser(nicheLabel, posts), maxTokens,
   );
   const used = new Set<number>();
   const drafts: Draft[] = [];
@@ -96,6 +96,21 @@ export function clusterByRules(posts: Post[]): Draft[] {
     if (drafts.length >= 8) break;
   }
 
+  // The strongest trends (top 10 on their list, or a big count) are topics in
+  // their own right: what's trending is the point, with or without threads.
+  const trends = posts
+    .map((p, i) => ({ p, i }))
+    .filter(({ p, i }) => !used.has(i) && p.trend && !p.trend.label.includes("YouTube") && ((p.trend.rank ?? 99) <= 10 || (p.trend.volume ?? 0) >= 20_000))
+    .sort((a, b) => (a.p.trend!.rank ?? 99) - (b.p.trend!.rank ?? 99))
+    .slice(0, 4);
+  for (const { p, i } of trends) {
+    used.add(i);
+    drafts.push({
+      title: p.title.replace(/^#/, ""), summary: `${p.trend!.label}.`, whyNow: `${p.trend!.label} today.`,
+      sentiment: "neutral", questions: [], angles: [], postIds: [p.id],
+    });
+  }
+
   // The biggest single threads are conversations in their own right.
   const singles = posts
     .filter((p, i) => !used.has(i) && engagement(p) > 0)
@@ -149,3 +164,41 @@ export function attachLeftovers(drafts: Draft[], posts: Post[]): Draft[] {
 }
 
 const RECURRING_TITLE = /\b(daily|weekly|monthly)\b.*\b(thread|megathread)\b|\bmega ?thread\b/i;
+
+/**
+ * A trend strong enough that the niche must show it: top 10 on its list, a
+ * big count, or wide news coverage. Not YouTube videos: a niche can read a
+ * category it shares (fashion and food read Howto & Style), so which videos
+ * belong is the model's call, and videos carry their own reaction anyway.
+ */
+const strongTrend = (p: Post) => !!p.trend && p.source !== "youtube" && (
+  (p.trend.rank ?? 99) <= 10 ||
+  (p.trend.volume ?? 0) >= (p.source === "news" ? 5 : 20_000)
+);
+
+/**
+ * Whatever the model did, the niche's strongest trends end up on it: each
+ * one the model left out joins the topic it shares a distinctive word with,
+ * or, failing that, becomes a topic of its own (at most 5, and trends that
+ * share a word go together, so "#AUSvsNZ" and "AUS vs NZ highlights" are one).
+ */
+export function keepStrongTrends(drafts: Draft[], posts: Post[]): Draft[] {
+  const used = new Set(drafts.flatMap((d) => d.postIds));
+  const left = posts.filter((p) => !used.has(p.id) && strongTrend(p))
+    .sort((a, b) => (a.trend!.rank ?? 99) - (b.trend!.rank ?? 99) || (b.trend!.volume ?? 0) - (a.trend!.volume ?? 0));
+  if (!left.length) return drafts;
+  const words = (s: string) => new Set(terms(s.replace(/^#/, "").replace(/([a-z])([A-Z])/g, "$1 $2")));
+  const out = drafts.map((d) => ({ ...d, postIds: [...d.postIds], vocab: words(`${d.title} ${d.query ?? ""}`) }));
+  const fresh: (Draft & { vocab: Set<string> })[] = [];
+  for (const p of left) {
+    const w = words(p.title);
+    const home = [...out, ...fresh].find((d) => [...w].some((x) => d.vocab.has(x)));
+    if (home) { home.postIds.push(p.id); continue; }
+    if (fresh.length >= 5) continue;
+    fresh.push({
+      title: p.title.replace(/^#/, ""), summary: p.snippet ? `${p.snippet}.` : `${p.trend!.label}.`,
+      whyNow: `${p.trend!.label}.`, sentiment: "neutral", questions: [], angles: [], postIds: [p.id], vocab: w,
+    });
+  }
+  return [...out, ...fresh].map(({ vocab: _v, ...d }) => d);
+}

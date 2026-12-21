@@ -33,6 +33,7 @@ function signal(article: string, views: number, project: string, region: "IN" | 
     region,
     measure: `${views.toLocaleString("en-US")} views yesterday`,
     value: views,
+    volume: views,
     niche: guessNiche(title),
     context: `#${rank} most-read${region === "IN" ? " in India" : " on English Wikipedia"}`,
   };

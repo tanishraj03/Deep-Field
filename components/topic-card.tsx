@@ -64,6 +64,13 @@ export function TopicCard({ topic, region, showNiche, rank, className }: { topic
           {topic.title}
         </h3>
         <LanguageLine topic={topic} className="mt-1" />
+        {!!topic.trending?.length && (
+          <p className="mt-1.5 flex min-w-0 items-center gap-1.5 text-[0.75rem] text-ink/80" title={topic.trending.map((l) => l.label).join("\n")}>
+            <SourceTag source={topic.trending[0].source} />
+            <span className="truncate">{topic.trending[0].label}</span>
+            {topic.trending.length > 1 && <span className="shrink-0 text-faint">+{topic.trending.length - 1} more</span>}
+          </p>
+        )}
         {topic.summary && <p className="mt-1.5 line-clamp-2 text-[0.8125rem] leading-relaxed text-muted">{topic.summary}</p>}
         <div className="mt-auto pt-4">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t pt-3">

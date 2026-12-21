@@ -8,6 +8,7 @@ export function postLine(p: Post, i: number): string {
     p.score !== undefined ? `${compact(p.score)} ${p.source === "youtube" ? "likes" : "upvotes"}` : null,
     p.views !== undefined ? `${compact(p.views)} views` : null,
     p.hotRank ? `hot #${p.hotRank}` : null,
+    p.trend && p.source === "youtube" ? p.trend.label : null,
     !p.measured && p.source === "reddit" ? "new, not yet counted" : null,
   ].filter(Boolean).join(" · ");
   const snippet = p.snippet ? ` | ${p.snippet.slice(0, 140)}` : "";
@@ -29,14 +30,17 @@ Return JSON only, shaped exactly:
 }]}
 
 Rules:
-- 10 to 16 topics, strongest first, judged by reaction (comments, upvotes, views) and by whether it is trending on other platforms, more than by how many posts there are. A topic needs at least 2 posts, unless a single post drew far more discussion than the rest, or it is a trend (below).
-- Lines like "#4 trending on X in India", "2000+ searches", "covered by 5+ outlets", "266,300 views yesterday", "#3 trending on Bluesky" or "trending Reels audio" are live trends from X, Google, Google News, Wikipedia, Bluesky and Instagram, read today. They have no reaction counts, so never judge them by reaction. Put each trend in the conversation it is about. A trend that fits this niche but matches no other posts is a topic of its own: creators want to ride what is trending right now, so include the strongest of these, and explain in "whyNow" where it is trending.
+- 12 to 16 topics, strongest first. Strongest means what the most people are paying attention to right now: being on today's trending lists (below) counts most, then reaction (comments, upvotes, views). How many posts there are counts least.
+- Lines like "#4 trending on X in India, 54K posts, climbing", "200K+ searches", "#3 trending on YouTube in India", "covered by 5+ outlets", "266,300 views yesterday", "#3 trending on Bluesky" or "trending Reels audio" are today's trending lists from X, Google, YouTube, Google News, Wikipedia, Bluesky and Instagram. List entries have no reaction counts, so never judge them by reaction. Put each trend in the conversation it is about, and lead with conversations that trend on several platforms.
+- A trend that fits this niche but matches no other posts is a topic of its own: creators want to ride what is trending right now. Include every strong one (top-10 on X, big search or view numbers, several platforms). Name it for what is actually happening (for "#AUSvsNZ" with "Tom Latham" trending: the match and what happened in it), and say in "whyNow" where and how high it is trending.
+- A topic needs at least 2 posts, unless a single post drew far more discussion than the rest, or it is a trend.
 - Every index must come from the list. A post belongs to at most one topic.
 - A topic is one specific story, not a subject. Only include a post if it is clearly about that exact story: for "iPhone Duo screen cracks", a post about an iPhone 17 bug or a general iPhone question does NOT belong. Leave loosely related posts out rather than padding a topic with them.
 - Write every title, summary, question and hook in English, whatever language the posts are in. Translate the gist; never copy a non-English post title as the topic title.
 - Favour what is happening now. Each post line shows its age: a story with fresh posts in the last two days beats one whose posts are mostly a week old. Do not lead with a story that has gone quiet.
 - Skip weekly/megathreads, moderator notices, self-promotion and individual "help me" posts that are not part of a wider conversation, unless many people are asking the same thing, which IS a conversation ("Everyone is asking whether X…").
-- Prefer conversations with real engagement or that appear across several communities. Include India and Global conversations when both are present.
+- Prefer conversations with real engagement or that appear across several communities.
+- India matters as much as the rest of the world. When the list has India posts or India trends (X in India, Google in India, YouTube in India, Wikipedia India, Google News India), at least 5 topics must be India-led, built on those.
 - Write 2-3 angles per topic. Hooks must be specific to this conversation, not generic advice.
 - Never invent numbers, names or facts that are not in the posts.
 

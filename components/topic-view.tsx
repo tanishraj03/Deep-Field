@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeft, Check, Copy, Search, Sparkles } from "lucide-react";
+import { ArrowLeft, Check, Copy, Search, Sparkles, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { NICHE_BY_ID } from "@/lib/niches";
-import type { ContentAngle, NicheScan, Topic } from "@/lib/types";
+import type { ContentAngle, NicheScan, Topic, TopicVerdict } from "@/lib/types";
 import { compact, relativeTime, shortQuery } from "@/lib/utils";
 import { CURRENT_DAYS, isCurrent, mentionsOf, postsFor, topicIn } from "@/lib/view";
 import { RankBars } from "./charts";
@@ -13,7 +13,7 @@ import { PostRow } from "./post-row";
 import { useRegion } from "./region";
 import { TopicFeedback } from "./topic-feedback";
 import { LanguageLine, SentimentBadge } from "./topic-card";
-import { Badge, Button, Card, Delta, Eyebrow, Heat, REGION_OPTIONS, RegionSplit, Segmented, Stat, VERDICT_META, VerdictBadge } from "./ui";
+import { Badge, Button, Card, Delta, Eyebrow, Flag, Heat, REGION_OPTIONS, RegionSplit, Segmented, SourceTag, Stat, VERDICT_META, VerdictBadge } from "./ui";
 import { bestCommentByPost, TopComments, useDiscussion, VoicesPanel } from "./voices";
 
 export function AngleCard({ angle }: { angle: ContentAngle }) {
@@ -34,6 +34,37 @@ export function AngleCard({ angle }: { angle: ContentAngle }) {
 }
 
 type Tab = "overview" | "voices";
+
+/** Each part's maximum, matching lib/pulse/score.ts OPPORTUNITY (not imported: that module is server-only). */
+const PART_MAX = { attention: 40, momentum: 30, reach: 20, crowding: 15 } as const;
+const PART_HELP = {
+  attention: "How many people are on it now: X, Google searches, YouTube views, Wikipedia, news, comments",
+  momentum: "Still building: climbing X, new posts today, rising since the last scan",
+  reach: "How many platforms it has crossed onto, and both India and global",
+  crowding: "Taken off: big creators already covered it, or it has gone quiet",
+} as const;
+
+/** The opportunity score broken into its parts, so the number can be checked. */
+function ScoreParts({ parts }: { parts: NonNullable<TopicVerdict["parts"]> }) {
+  return (
+    <div className="mt-2.5 grid grid-cols-2 gap-x-5 gap-y-2 sm:grid-cols-4">
+      {(Object.keys(PART_MAX) as (keyof typeof PART_MAX)[]).map((k) => {
+        const v = parts[k], max = PART_MAX[k], minus = k === "crowding";
+        return (
+          <div key={k} title={PART_HELP[k]}>
+            <div className="flex items-baseline justify-between text-[0.6875rem] text-muted">
+              <span className="capitalize">{k}</span>
+              <span className="num">{minus && v ? `−${v}` : v}/{max}</span>
+            </div>
+            <div className="mt-1 h-1 overflow-hidden rounded-pill bg-hair/10">
+              <div className={minus ? "h-full bg-fall" : "h-full bg-accent"} style={{ width: `${(v / max) * 100}%` }} />
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 export function TopicView({ topic, scan }: { topic: Topic; scan: NicheScan }) {
   const { region, setRegion } = useRegion();
@@ -86,9 +117,15 @@ export function TopicView({ topic, scan }: { topic: Topic; scan: NicheScan }) {
                   </span>
                   <span className="num ml-2 text-xs text-faint">{topic.verdict.score}/100</span>
                 </p>
+                {topic.verdict.parts && <ScoreParts parts={topic.verdict.parts} />}
                 {topic.verdict.reasons.length > 0 && (
+                  <ul className="mt-2.5 space-y-0.5 text-[0.8125rem] text-ink/80">
+                    {topic.verdict.reasons.map((r) => <li key={r} className="flex gap-1.5"><Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rise" />{r}</li>)}
+                  </ul>
+                )}
+                {!!topic.verdict.risks?.length && (
                   <ul className="mt-1.5 space-y-0.5 text-[0.8125rem] text-muted">
-                    {topic.verdict.reasons.map((r) => <li key={r}>· {r}</li>)}
+                    {topic.verdict.risks.map((r) => <li key={r} className="flex gap-1.5"><TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ember" />{r}</li>)}
                   </ul>
                 )}
                 <TopicFeedback topicKey={`${topic.niche}:${topic.id}`} />
@@ -106,6 +143,21 @@ export function TopicView({ topic, scan }: { topic: Topic; scan: NicheScan }) {
             </div>
           </div>
         </div>
+
+        {!!topic.trending?.length && (
+          <div className="mt-6 border-t pt-5">
+            <p className="eyebrow mb-2.5">Where it&apos;s trending</p>
+            <ul className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+              {topic.trending.map((l) => (
+                <li key={`${l.source}:${l.region}`} className="flex items-center gap-2 text-[0.8125rem]">
+                  <SourceTag source={l.source} />
+                  <Flag region={l.region} />
+                  <span className="min-w-0 text-ink/85">{l.label}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         <div className="mt-6 grid grid-cols-2 gap-5 border-t pt-5 sm:grid-cols-4 lg:grid-cols-7">
           <Stat label="Mentions" value={`${compact(mentions.total)}${mentions.capped ? "+" : ""}`}

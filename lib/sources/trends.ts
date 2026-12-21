@@ -38,6 +38,7 @@ export async function trending(geo: "IN" | "US"): Promise<Signal[]> {
       region: geo === "IN" ? "IN" as const : "GLOBAL" as const,
       measure: traffic ? `${traffic} searches` : "rising searches",
       value: parseTraffic(traffic),
+      volume: parseTraffic(traffic) || undefined,
       niche: guessNiche(`${title} ${headline}`),
       context: headline || undefined,
     };

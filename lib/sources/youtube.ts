@@ -1,4 +1,4 @@
-import { currentKeys } from "@/lib/keys";
+import { currentKeys, envKeys } from "@/lib/keys";
 import type { RegionCode } from "@/lib/niches";
 import type { Comment, Post } from "@/lib/types";
 import { stripHtml, truncate } from "@/lib/utils";
@@ -13,14 +13,22 @@ const API = "https://www.googleapis.com/youtube/v3";
 
 export const hasYouTube = () => Boolean(currentKeys().youtube);
 
+/**
+ * Trending lists may use the server's key when the person scanning has none:
+ * a trending read costs 1 unit of the 10,000 a day, and scans are shared by
+ * everyone, so a scan without YouTube would leave it out for every user.
+ * Searches (100 units) only ever use the caller's own key.
+ */
+const trendingKey = () => currentKeys().youtube || envKeys().youtube;
+export const hasYouTubeTrending = () => Boolean(trendingKey());
+
 interface Video {
   id: string;
-  snippet: { title: string; channelTitle: string; channelId?: string; publishedAt: string; description?: string; defaultAudioLanguage?: string; defaultLanguage?: string };
+  snippet: { title: string; channelTitle: string; channelId?: string; publishedAt: string; description?: string; defaultAudioLanguage?: string; defaultLanguage?: string; categoryId?: string };
   statistics?: { viewCount?: string; likeCount?: string; commentCount?: string };
 }
 
-async function yt<T>(path: string, params: Record<string, string>): Promise<T> {
-  const key = currentKeys().youtube;
+async function yt<T>(path: string, params: Record<string, string>, key = currentKeys().youtube): Promise<T> {
   if (!key) throw new SourceError("No YouTube key added");
   const qs = new URLSearchParams({ ...params, key });
   const res = await get(`${API}/${path}?${qs}`, { gapMs: 150 });
@@ -50,6 +58,7 @@ function toPost(v: Video, region: RegionCode): Post {
     score: n(v.statistics?.likeCount),
     comments: n(v.statistics?.commentCount),
     measured: true,
+    category: v.snippet.categoryId,
     snippet: v.snippet.description ? truncate(stripHtml(v.snippet.description), 200) : undefined,
   };
 }
@@ -60,8 +69,12 @@ export async function mostPopular(regionCode: "IN" | "US", categoryId?: string, 
     part: "snippet,statistics", chart: "mostPopular", regionCode, maxResults: String(max),
   };
   if (categoryId) params.videoCategoryId = categoryId;
-  const r = await yt<{ items?: Video[] }>("videos", params);
-  return (r.items ?? []).map((v) => toPost(v, regionCode === "IN" ? "IN" : "GLOBAL"));
+  const r = await yt<{ items?: Video[] }>("videos", params, trendingKey());
+  const where = regionCode === "IN" ? "in India" : "in the US";
+  return (r.items ?? []).map((v, i) => ({
+    ...toPost(v, regionCode === "IN" ? "IN" : "GLOBAL"),
+    trend: { label: `#${i + 1} trending on YouTube ${where}`, rank: i + 1, volume: Number(v.statistics?.viewCount ?? 0) || undefined },
+  }));
 }
 
 /** Most-viewed videos on a topic from the past week. ~101 quota units. */

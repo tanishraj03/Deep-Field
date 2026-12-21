@@ -4,7 +4,7 @@ import { hash, jaccard, terms } from "@/lib/utils";
 import { languageOf, topicLanguage } from "@/lib/language";
 import { CURRENT_DAYS, isCurrent } from "@/lib/view";
 import type { Draft } from "./cluster";
-import { trendBoost, trendEvidence } from "./trending";
+import { trendLines } from "./trending";
 
 /** One post's reaction: comments, upvotes or likes, and views at 100 to one. */
 export function engagementOf(p: Post): number {
@@ -141,53 +141,131 @@ export function viralityOf(m: Pick<TopicMetrics, "posts" | "perHour" | "engageme
 export const callOf = (score: number): TopicVerdict["call"] => (score >= 62 ? "make" : score >= 42 ? "test" : "skip");
 
 /**
- * Make now / Worth testing / Skip, from the numbers alone, so the call is
- * consistent and explainable. Most topics should not be "make now": it needs
- * real reaction that is still building, not just a lot of threads.
+ * The opportunity score, 0–100: should a creator make something on this now?
+ * Built from four parts, each from the platforms' own numbers, so the reasons
+ * shown are the parts themselves and can never argue with the call:
+ *
+ *  - attention (max 40): how many people are on it right now. X's list
+ *    position and post count, Google searches, trending YouTube views,
+ *    Wikipedia pageviews, news outlets, and the comments in the threads.
+ *  - momentum (max 30): is it still building? Climbing X's list, new to it,
+ *    posted in the last day, rising since the last scan.
+ *  - reach (max 20): how many platforms it has crossed onto. One subreddit is
+ *    a conversation; X plus Google plus YouTube is a moment.
+ *  - crowding (max -15): it's late. Big creators already covered it, or the
+ *    story is days old and has gone quiet.
  */
-export function verdictOf(t: Pick<Topic, "heat" | "virality" | "heatDelta" | "isNew" | "metrics">, posts: Post[]): TopicVerdict {
+export const OPPORTUNITY = { attention: 40, momentum: 30, reach: 20, crowding: 15 } as const;
+
+const HOURS = (iso: string | null | undefined, now: number) => (iso ? (now - Date.parse(iso)) / HOUR : Infinity);
+
+export function verdictOf(t: Pick<Topic, "heatDelta" | "metrics">, posts: Post[], now = Date.now()): TopicVerdict {
   const m = t.metrics;
-  const reasons: { w: number; text: string }[] = [];
-  let score = 0.45 * t.virality + 0.3 * t.heat;
+  const lines = trendLines(posts);
+  const good: { pts: number; text: string }[] = [];
+  const risks: string[] = [];
+  const on = (src: string, region?: string) => lines.find((l) => l.source === src && (!region || l.region === region));
+  const list = (src: string) => posts.filter((p) => p.source === src && p.trend);
 
-  const trend = trendEvidence(posts);
-  if (trend.platforms) {
-    score += Math.min(12, trend.platforms * 5);
-    reasons.push({ w: 4, text: trend.platforms > 1 ? `Trending on ${trend.platforms} platforms: ${trend.lines[0]}` : `Trending: ${trend.lines[0]}` });
+  // Attention: what each platform reports, scored on its own scale.
+  let attention = 0;
+  const att = (pts: number, text: string) => { attention += pts; good.push({ pts, text }); };
+  const x = list("x").sort((a, b) => (a.trend!.rank ?? 99) - (b.trend!.rank ?? 99))[0];
+  if (x) {
+    const r = x.trend!.rank ?? 50, v = x.trend!.volume ?? 0;
+    att((r <= 5 ? 14 : r <= 10 ? 11 : r <= 25 ? 7 : 4) + (v >= 50_000 ? 5 : v >= 10_000 ? 3 : 0), on("x", x.region)!.label);
   }
-
-  if (m.perHour >= 500) reasons.push({ w: 3, text: `Spreading fast: ~${compact(m.perHour)} reactions an hour` });
-  else if (m.perHour < 20 && !trend.platforms) reasons.push({ w: 2, text: `Slow reaction: under 20 interactions an hour` });
-  else reasons.push({ w: 0, text: `~${compact(m.perHour)} reactions an hour` });
-
-  // "New" is weak evidence, a re-scan can rename a topic, so it only helps
-  // when fresh threads back it up.
-  if (t.isNew && t.virality >= 45 && m.last24h >= 2) { score += 4; reasons.push({ w: 2, text: "New since the last scan, with fresh threads today" }); }
-  else if (t.heatDelta !== null && t.heatDelta >= 5) { score += 8; reasons.push({ w: 2, text: `Rising: heat up ${t.heatDelta} since the last scan` }); }
-  else if (t.heatDelta !== null && t.heatDelta <= -5) { score -= 12; reasons.push({ w: 3, text: `Cooling: heat down ${-t.heatDelta} since the last scan` }); }
-
-  if (m.last24h >= 3) { score += 6; reasons.push({ w: 1, text: `${m.last24h} new threads in the last 24 hours` }); }
-  else if (m.last24h === 0) { score -= 5; reasons.push({ w: 1, text: "No new threads in the last 24 hours" }); }
-
-  // Lots of big videos already means creators got there first.
-  const videos = posts.filter((p) => p.source === "youtube");
-  const videoViews = videos.reduce((a, p) => a + (p.views ?? 0), 0);
-  if (videos.length >= 4 && videoViews >= 5_000_000) {
-    score -= 8;
-    reasons.push({ w: 2, text: `Already crowded: ${videos.length} videos with ${compact(videoViews)} views` });
+  const searches = Math.max(0, ...list("google-trends").map((p) => p.trend!.volume ?? 0));
+  if (list("google-trends").length) {
+    att(searches >= 200_000 ? 14 : searches >= 50_000 ? 11 : searches >= 10_000 ? 8 : 5, on("google-trends", "IN")?.label ?? on("google-trends")!.label);
   }
-  // A trend with few threads isn't thin: its size is on the other platform.
-  if (m.posts <= 2 && m.communities <= 1 && !trend.platforms) {
-    score -= 10;
-    reasons.push({ w: 2, text: `Thin: ${m.posts} ${m.posts === 1 ? "thread" : "threads"} in one community` });
-  } else if (m.communities >= 5) {
-    reasons.push({ w: 1, text: `Broad: across ${m.communities} communities` });
+  const vids = posts.filter((p) => p.source === "youtube" && p.trend);
+  if (vids.length) {
+    const views = vids.reduce((a, p) => a + (p.views ?? 0), 0);
+    const best = Math.min(...vids.map((p) => p.trend!.rank ?? 99));
+    att((views >= 50_000_000 ? 16 : views >= 10_000_000 ? 13 : views >= 2_000_000 ? 10 : views >= 300_000 ? 6 : 3) + (best <= 5 ? 5 : best <= 10 ? 3 : 0),
+      on("youtube", "IN")?.label ?? on("youtube")!.label);
   }
+  const wikiViews = Math.max(0, ...list("wikipedia").map((p) => p.trend!.volume ?? 0));
+  if (list("wikipedia").length) att(wikiViews >= 100_000 ? 9 : wikiViews >= 25_000 ? 6 : 3, on("wikipedia", "IN")?.label ?? on("wikipedia")!.label);
+  const outlets = Math.max(0, ...list("news").map((p) => p.trend!.volume ?? 1));
+  if (list("news").length) att(outlets >= 5 ? 7 : 4, on("news", "IN")?.label ?? on("news")!.label);
+  for (const src of ["bluesky", "instagram", "mastodon"] as const) {
+    if (list(src).length) att(src === "instagram" ? 6 : 3, on(src)!.label);
+  }
+  // The threads: real people arguing about it is what makes content land.
+  const threads = posts.filter((p) => !p.trend);
+  const comments = threads.reduce((a, p) => a + (p.comments ?? 0), 0);
+  if (threads.length) {
+    const pts = comments >= 3000 ? 12 : comments >= 800 ? 9 : comments >= 200 ? 6 : comments >= 40 ? 3 : 1;
+    att(pts, `${compact(comments)} comments across ${threads.length} ${threads.length === 1 ? "thread" : "threads"}${m.communities > 1 ? ` in ${m.communities} places` : ""}`);
+  }
+  attention = Math.min(OPPORTUNITY.attention, attention);
 
-  score = Math.round(Math.max(0, Math.min(100, score)));
-  const call = callOf(score);
-  return { call, score, reasons: reasons.sort((a, b) => b.w - a.w).slice(0, 3).map((r) => r.text) };
+  // Momentum: is it still building?
+  let momentum = 0;
+  // `order` ranks the reason among the others; it defaults to its points.
+  const mom = (pts: number, text: string, order = pts) => { momentum += pts; good.push({ pts: order, text }); };
+  // On a trending list at scan time counts as current, whenever it was first posted
+  // (a video uploaded last week and trending today is today's story).
+  const newest = Math.min(...posts.map((p) => (p.trend ? 0 : HOURS(p.createdAt, now))));
+  if (x?.trend?.rising) mom(10, `Climbing X's trending list${x.trend.hoursOn !== undefined && x.trend.hoursOn <= 3 ? `, on it for ${Math.max(1, Math.round(x.trend.hoursOn))}h` : ""}`);
+  else if (x?.trend?.hoursOn !== undefined && x.trend.hoursOn <= 3) mom(6, `Just started trending on X (${Math.max(1, Math.round(x.trend.hoursOn))}h ago)`);
+  const freshThreads = threads.filter((p) => HOURS(p.createdAt, now) <= 24).length;
+  if (freshThreads >= 3) mom(8, `${freshThreads} new posts in the last 24 hours`);
+  else if (freshThreads >= 1) mom(4, `New posts in the last 24 hours`);
+  if (newest <= 24 && lines.length) mom(8, "On today's trending lists", 0);
+  if (t.heatDelta !== null && t.heatDelta >= 5) mom(6, `Heating up: up ${t.heatDelta} since the last scan`);
+  if (m.perHour >= 300) mom(5, `~${compact(m.perHour)} reactions an hour`);
+  momentum = Math.min(OPPORTUNITY.momentum, momentum);
+
+  // Reach: how many platforms, and both India and the world.
+  const platforms = new Set([...lines.map((l) => l.source), ...threads.map((p) => p.source)]);
+  const both = posts.some((p) => p.region === "IN") && posts.some((p) => p.region === "GLOBAL");
+  // One platform is still reach when it's near the top of that platform's list.
+  const topTen = posts.some((p) => (p.trend?.rank ?? 99) <= 10);
+  let reach = [0, topTen ? 5 : 0, 8, 13, 17][Math.min(4, platforms.size)] + (both ? 3 : 0);
+  reach = Math.min(OPPORTUNITY.reach, reach);
+  if (platforms.size >= 3) good.push({ pts: reach, text: `On ${platforms.size} platforms: ${[...platforms].map(platformName).join(", ")}` });
+  else if (platforms.size === 1) risks.push(`Only on ${platformName([...platforms][0])} so far`);
+
+  // Crowding: late, or already covered.
+  let crowding = 0;
+  // Many big videos means creators are already on it. Mildly: on YouTube's
+  // trending list those videos are also the proof that it's hot.
+  const bigVideos = posts.filter((p) => p.source === "youtube" && (p.views ?? 0) >= 1_000_000);
+  if (bigVideos.length >= 4) {
+    crowding += 3;
+    risks.push(`Already covered: ${bigVideos.length} videos past 1M views`);
+  }
+  if (t.heatDelta !== null && t.heatDelta <= -5) {
+    crowding += 6;
+    risks.push(`Cooling: down ${-t.heatDelta} since the last scan`);
+  }
+  if (newest > 72) {
+    crowding += newest > 120 ? 8 : 5;
+    risks.push(`Gone quiet: newest post ${Math.round(newest / 24)} days ago`);
+  } else if (!freshThreads && !lines.length && threads.length) {
+    risks.push("No new posts in the last 24 hours");
+  }
+  if (m.perHour < 20 && !lines.length) risks.push("Slow reaction: under 20 an hour");
+  crowding = Math.min(OPPORTUNITY.crowding, crowding);
+
+  const score = Math.round(Math.max(0, Math.min(100, attention + momentum + reach - crowding)));
+  return {
+    call: callOf(score),
+    score,
+    reasons: good.sort((a, b) => b.pts - a.pts).slice(0, 4).map((g) => g.text),
+    risks: risks.slice(0, 3),
+    parts: { attention, momentum, reach, crowding },
+  };
 }
+
+const NAMES: Partial<Record<string, string>> = {
+  x: "X", "google-trends": "Google", youtube: "YouTube", wikipedia: "Wikipedia", news: "News",
+  bluesky: "Bluesky", mastodon: "Mastodon", instagram: "Instagram", reddit: "Reddit", hackernews: "Hacker News",
+};
+const platformName = (s: string) => NAMES[s] ?? s;
 
 /**
  * A set of posts' metrics, heat and virality, both less any fatigue: a
@@ -200,7 +278,8 @@ function scores(posts: Post[], now: number, firstSeen?: string) {
   // Trending on X, Google, the news, Wikipedia, Bluesky or Instagram as well
   // as in the threads: the conversation has spread, so it is hotter and
   // spreading faster than its thread counts alone say.
-  const boost = trendBoost(posts);
+  const lines = trendLines(posts);
+  const boost = Math.min(26, lines.length * 7 + lines.filter((l) => /^#([1-9]|10)\b/.test(l.label)).length * 3);
   return {
     metrics,
     heat: Math.min(100, Math.max(0, heatOf(metrics, posts, now) - tired + boost)),
@@ -253,10 +332,13 @@ export function rankCalls(scan: NicheScan, label: string, now = Date.now()): Nic
     if (!t.verdict) return t;
     const i = place.get(t.id);
     if (i === undefined) {
-      return { ...t, verdict: { ...t.verdict, call: "skip", reasons: [`Gone quiet: no new thread in ${CURRENT_DAYS} days`, ...t.verdict.reasons].slice(0, 3) } };
+      return { ...t, verdict: { ...t.verdict, call: "skip", risks: [`Gone quiet: no new post in ${CURRENT_DAYS} days`, ...(t.verdict.risks ?? [])].slice(0, 3) } };
     }
+    // Promoted on rank: say so first. Its reasons are only ever the score's
+    // positive parts and its downsides sit apart as risks, so the explanation
+    // never argues with the call.
     if (i < MAKE_PER_NICHE && t.verdict.call !== "make") {
-      return { ...t, verdict: { ...t.verdict, call: "make", reasons: [`One of the best things to make in ${label} right now`, ...t.verdict.reasons].slice(0, 3) } };
+      return { ...t, verdict: { ...t.verdict, call: "make", reasons: [`#${i + 1} pick in ${label} today`, ...t.verdict.reasons].slice(0, 4) } };
     }
     if (i < MAKE_PER_NICHE + TEST_PER_NICHE && t.verdict.call === "skip") {
       return { ...t, verdict: { ...t.verdict, call: "test" } };
@@ -277,7 +359,8 @@ export function rescore(scan: NicheScan): NicheScan {
     const posts = t.postIds.map((id) => byId.get(id)).filter((p): p is Post => !!p);
     if (!posts.length) return t;
     const { metrics, heat, virality } = scores(posts, now, t.firstSeen);
-    const times = posts.map((p) => (p.createdAt ? Date.parse(p.createdAt) : NaN)).filter(Number.isFinite);
+    // On a trending list when scanned counts as current then, whenever it was first posted.
+    const times = posts.map((p) => (p.trend ? now : p.createdAt ? Date.parse(p.createdAt) : NaN)).filter(Number.isFinite);
     // Text written before the no-em-dash rule is cleaned as it is read.
     const scored = {
       ...t, metrics, heat, virality,
@@ -289,7 +372,8 @@ export function rescore(scan: NicheScan): NicheScan {
     };
     return {
       ...scored,
-      verdict: verdictOf(scored, posts),
+      verdict: verdictOf(scored, posts, now),
+      trending: trendLines(posts),
       byRegion: {
         IN: regional(posts.filter((p) => p.region === "IN"), now, t.firstSeen),
         GLOBAL: regional(posts.filter((p) => p.region === "GLOBAL"), now, t.firstSeen),

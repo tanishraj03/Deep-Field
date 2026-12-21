@@ -67,6 +67,7 @@ export async function topStories(region: "IN" | "US"): Promise<Signal[]> {
       measure: outlets > 1 ? `covered by ${outlets}+ outlets` : `top story #${i + 1}`,
       // Rank matters as much as outlet count: Google orders the front page.
       value: outlets * 10 + Math.max(0, 40 - i),
+      volume: outlets,
       niche: guessNiche(title),
       context: publisher || undefined,
     };
