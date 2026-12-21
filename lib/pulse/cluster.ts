@@ -1,7 +1,7 @@
 import { completeJSON } from "@/lib/ai/client";
 import { CLUSTER_SYSTEM, clusterUser } from "@/lib/ai/prompts";
 import type { ContentAngle, Post, Sentiment } from "@/lib/types";
-import { terms, textOf, textsOf } from "@/lib/utils";
+import { cleanTitle, terms, textOf, textsOf } from "@/lib/utils";
 import { engagement } from "@/lib/sources/reddit";
 
 /** A group of posts before metrics are computed. */
@@ -39,7 +39,7 @@ export async function clusterWithAI(modelId: string, nicheLabel: string, posts: 
     if (!textOf(t.title) || !idx.length) continue;
     idx.forEach((i) => used.add(i));
     drafts.push({
-      title: textOf(t.title),
+      title: cleanTitle(textOf(t.title)),
       summary: textOf(t.summary),
       whyNow: textOf(t.whyNow),
       sentiment: (SENTIMENTS.has(String(t.sentiment)) ? t.sentiment : "neutral") as Sentiment,
@@ -196,7 +196,7 @@ export function keepStrongTrends(drafts: Draft[], posts: Post[]): Draft[] {
     if (home) { home.postIds.push(p.id); continue; }
     if (fresh.length >= 5) continue;
     fresh.push({
-      title: p.title.replace(/^#/, ""), summary: p.snippet ? `${p.snippet}.` : `${p.trend!.label}.`,
+      title: cleanTitle(p.title), summary: p.snippet ? `${p.snippet}.` : `${p.trend!.label}.`,
       whyNow: `${p.trend!.label}.`, sentiment: "neutral", questions: [], angles: [], postIds: [p.id], vocab: w,
     });
   }

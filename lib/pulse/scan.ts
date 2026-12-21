@@ -253,6 +253,12 @@ export async function scanNiche(nicheId: string, opts: { ai?: boolean } = {}): P
         failures.push(`${slot.label}: ${errMessage(e)}`);
       }
     }
+    // Topics named by word overlap read like raw post and video titles. When
+    // no model answers and there is a scan the model named, keep that one:
+    // the step records the failure and the next scan tries again.
+    if (!drafts.length && previous?.topics.some((t) => t.groupedBy === "ai")) {
+      throw new Error(`No AI model could name topics right now, so the last scan stays (${failures.map((f) => f.split(":")[0]).join(", ")} unavailable)`);
+    }
     if (!drafts.length) aiNote = `AI grouping failed (${failures.join("; ")}); grouped by shared words instead.`;
   } else if (opts.ai !== false && !slots.length) {
     aiNote = "No AI key set, so topics are grouped by shared words. Add a free Gemini key in Keys for named conversations and content angles.";

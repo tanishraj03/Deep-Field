@@ -37,6 +37,7 @@ Rules:
 - Every index must come from the list. A post belongs to at most one topic.
 - A topic is one specific story, not a subject. Only include a post if it is clearly about that exact story: for "iPhone Duo screen cracks", a post about an iPhone 17 bug or a general iPhone question does NOT belong. Leave loosely related posts out rather than padding a topic with them.
 - Write every title, summary, question and hook in English, whatever language the posts are in. Translate the gist; never copy a non-English post title as the topic title.
+- A title is your own words naming the story, like a news headline: "Shubman Gill hits his 24th international hundred", "Karan Aujla's Straight Up tops YouTube India". Never copy a video or post title, and never use emojis, hashtags, channel names, ALL CAPS, or tags like "Official Video" or "Part 14". A vlog or a skit is not a story: name the trend it is part of ("Hindi family comedy shorts take over YouTube India"), or leave it out.
 - Favour what is happening now. Each post line shows its age: a story with fresh posts in the last two days beats one whose posts are mostly a week old. Do not lead with a story that has gone quiet.
 - Skip weekly/megathreads, moderator notices, self-promotion and individual "help me" posts that are not part of a wider conversation, unless many people are asking the same thing, which IS a conversation ("Everyone is asking whether X…").
 - Prefer conversations with real engagement or that appear across several communities.

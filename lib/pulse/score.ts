@@ -1,5 +1,5 @@
 import type { NicheScan, Post, SourceId, Topic, TopicMetrics, TopicVerdict } from "@/lib/types";
-import { compact, noEmDash } from "@/lib/utils";
+import { cleanTitle, compact, noEmDash } from "@/lib/utils";
 import { hash, jaccard, terms } from "@/lib/utils";
 import { languageOf, topicLanguage } from "@/lib/language";
 import { CURRENT_DAYS, isCurrent } from "@/lib/view";
@@ -367,7 +367,7 @@ export function rescore(scan: NicheScan): NicheScan {
       latestAt: times.length ? new Date(Math.max(...times)).toISOString() : t.latestAt,
       // A translated title names the language it came from, even when most threads are English.
       language: topicLanguage(posts.map((p) => p.title)) ?? (t.originalTitle ? languageOf(t.originalTitle) : undefined),
-      title: noEmDash(t.title), summary: noEmDash(t.summary), whyNow: noEmDash(t.whyNow),
+      title: cleanTitle(noEmDash(t.title)), summary: noEmDash(t.summary), whyNow: noEmDash(t.whyNow),
       questions: t.questions.map(noEmDash), angles: t.angles.map((a) => ({ ...a, hook: noEmDash(a.hook) })),
     };
     return {

@@ -205,6 +205,33 @@ export function terms(text: string): string[] {
  * Em dashes out of generated text: the product's voice uses commas, colons
  * and full stops instead. Platform text (titles, comments) is left as written.
  */
+/**
+ * A topic title fit for the feed: no emojis, hashtags, "| channel" or
+ * "(Official Video)" tails, no shouting. Models sometimes copy a video's
+ * title; this keeps the words and drops the packaging.
+ */
+export function cleanTitle(raw: string): string {
+  let t = raw
+    .replace(/[\p{Extended_Pictographic}\u{1F1E6}-\u{1F1FF}\u{FE0F}\u{200D}]/gu, " ")
+    // Styled "𝗠𝗜𝗦𝗦𝗜𝗢𝗡" letters back to plain ones.
+    .normalize("NFKC")
+    .replace(/\s*[|｜]\s*.*$/, "")
+    .replace(/\s*[([](official\s+(music\s+)?video|official\s+audio|lyric(al)?\s+video|full\s+video|letra\/lyrics|lyrics|4k|hd)[)\]]/gi, "")
+    // Hashtags piled on the end are tags, not words; one inside the title is a word.
+    .replace(/(\s+#[\p{L}\p{N}_]+)+\s*$/u, "")
+    .replace(/(^|\s)#(\w+)/g, (_m, sp, w: string) => `${sp}${w.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")}`)
+    .replace(/\s{2,}/g, " ")
+    .replace(/^[\s:,.\-–…]+|[\s:,\-–…]+$/g, "")
+    .trim();
+  // Mostly capitals: sentence case it, keeping short acronyms (AI, IPL, NFL).
+  const letters = t.replace(/[^A-Za-z]/g, "");
+  if (letters.length > 8 && letters.replace(/[^A-Z]/g, "").length / letters.length > 0.6) {
+    t = t.toLowerCase().replace(/\b([a-z])/g, (c) => c.toUpperCase())
+      .replace(/\b(Ai|Ipl|Nfl|Nba|Usa|Uk|Bjp|Gst|Upsc|Neet|Jee|Gta|Ceo|Ipo|Ufc|Wwe|Nyc)\b/g, (w) => w.toUpperCase());
+  }
+  return t.length > 90 ? `${t.slice(0, 87).replace(/\s+\S*$/, "")}…` : t;
+}
+
 export function noEmDash(s: string): string {
   return s.replace(/\s*\u2014\s*/g, ", ").replace(/,\s*,/g, ",");
 }

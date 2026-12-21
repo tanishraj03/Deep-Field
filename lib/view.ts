@@ -24,7 +24,9 @@ export function isCurrent(t: Pick<Topic, "latestAt">, scannedAt: string, now = D
 
 /** A scan's topics that are still current. Lists use this; a topic's own page still finds the rest by id. */
 export const currentTopics = (scan: Pick<NicheScan, "topics" | "scannedAt">, now = Date.now()): Topic[] =>
-  scan.topics.filter((t) => isCurrent(t, scan.scannedAt, now));
+  // Topics grouped by word overlap, when no AI model answered, are named after
+  // a raw post or video title: never good enough for the feed.
+  scan.topics.filter((t) => t.groupedBy !== "rules" && isCurrent(t, scan.scannedAt, now));
 
 export function visibleTopics(scan: NicheScan, region: RegionFilter, rankBy: RankBy = "heat"): Topic[] {
   return rankTopics(currentTopics(scan).filter((t) => topicIn(t, region).metrics.posts > 0), region, rankBy);
