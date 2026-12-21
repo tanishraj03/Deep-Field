@@ -22,7 +22,7 @@ const SIGNALS_FRESH_MS = 36 * 3_600_000;
 
 const CLASSIFY_SYSTEM = `You route trending items to the content niche a creator in that niche would make content about them for.
 
-Return JSON only: {"items":[{"i": index, "n": "niche id"}]}, listing only the items you place; leave out the rest.
+Return JSON only: {"items":[{"i": index, "n": "niche id", "t": "English name"}]}, listing only the items you place; leave out the rest. Give "t" only when the item is not already in plain English: a short English name for what it is ("#मोदी_सरकार" → "Modi government"; "#AUSvsNZ" needs none).
 
 Rules:
 - Pick the single best niche id from the list. Leave an item out when no creator in any of these niches would make content about it (foreign-language trends you cannot place, fan-account birthday tags, spam, political slogans with no wider story).
@@ -50,6 +50,13 @@ const VIDEO_NICHE = new Map<string, string>([
   ["1", "entertainment"], ["27", "education"], ["19", "travel"], ["15", "life"], ["29", "news"],
 ]);
 
+/** How much of a text's letters are Latin script: 1 for English, 0 for Japanese or Hindi. */
+export function latinShare(text: string): number {
+  const letters = text.match(/\p{L}/gu) ?? [];
+  if (!letters.length) return 1;
+  return letters.filter((c) => /\p{Script=Latin}/u.test(c)).length / letters.length;
+}
+
 /** Items per model request: small enough for the free tiers' request limits. */
 const BATCH = 80;
 /** Routing stops here and leaves the rest to keywords, so the signals step stays inside its time budget. */
@@ -64,11 +71,16 @@ export async function classifyTrends(signals: Signal[], audio: InstagramAudio[] 
   signals: Signal[]; audio: RoutedAudio[]; videos: { post: Post; niche: string | null }[]; model: string | null;
 }> {
   const routedVideos = videos.map((post) => ({ post, niche: (post.category && VIDEO_NICHE.get(post.category)) || null }));
+  // Worldwide trends in another script (Japanese, Korean, Thai, Arabic…) are
+  // another country's trends; India's, in Hindi or any Indian script, stay
+  // and get an English name.
+  signals = signals.filter((s) => s.region === "IN" || latinShare(s.title) >= 0.5);
   const items = [
     ...signals.map((s) => ({ title: s.title + (s.context ? ` (${s.context.slice(0, 80)})` : ""), where: s.measure })),
     ...audio.map((a) => ({ title: audioTitle(a), where: `#${a.rank} trending Instagram Reels audio` })),
   ];
   const niche = new Map<number, string>();
+  const english = new Map<number, string>();
   const done = new Set<number>();
   let model: string | null = null;
   const started = Date.now();
@@ -78,11 +90,15 @@ export async function classifyTrends(signals: Signal[], audio: InstagramAudio[] 
     for (const slot of slots) {
       if (Date.now() - started > ROUTING_BUDGET_MS) break;
       try {
-        const r = await completeJSON<{ items?: { i?: unknown; n?: unknown }[] }>(slot.id, CLASSIFY_SYSTEM, classifyUser(batch), 3000);
+        const r = await completeJSON<{ items?: { i?: unknown; n?: unknown; t?: unknown }[] }>(slot.id, CLASSIFY_SYSTEM, classifyUser(batch), 3500);
         let placed = 0;
         for (const x of r.data.items ?? []) {
           const i = Number(x.i);
-          if (Number.isInteger(i) && i >= 0 && i < batch.length && typeof x.n === "string" && NICHE_BY_ID.has(x.n)) { niche.set(b + i, x.n); placed++; }
+          if (Number.isInteger(i) && i >= 0 && i < batch.length && typeof x.n === "string" && NICHE_BY_ID.has(x.n)) {
+            niche.set(b + i, x.n);
+            if (typeof x.t === "string" && x.t.trim()) english.set(b + i, x.t.trim().slice(0, 90));
+            placed++;
+          }
         }
         // An answer placing almost nothing is a failed answer, not a verdict on the trends.
         if (placed < batch.length / 5) continue;
@@ -98,7 +114,11 @@ export async function classifyTrends(signals: Signal[], audio: InstagramAudio[] 
   const pick = (i: number, guess: string | null | undefined) => (done.has(i) ? niche.get(i) ?? null : guess ?? null);
   const a0 = signals.length;
   return {
-    signals: signals.map((s, i) => ({ ...s, niche: pick(i, s.niche) })),
+    // An English name replaces a non-English title; the original goes in the context.
+    signals: signals.map((s, i) => {
+      const t = english.get(i);
+      return t && latinShare(s.title) < 0.5 ? { ...s, niche: pick(i, s.niche), title: t, context: s.title } : { ...s, niche: pick(i, s.niche) };
+    }),
     audio: audio.map((a, j) => ({ ...a, niche: pick(a0 + j, null) })),
     videos: routedVideos,
     model,

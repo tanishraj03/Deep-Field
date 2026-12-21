@@ -3,6 +3,7 @@ import { CLUSTER_SYSTEM, clusterUser } from "@/lib/ai/prompts";
 import type { ContentAngle, Post, Sentiment } from "@/lib/types";
 import { cleanTitle, terms, textOf, textsOf } from "@/lib/utils";
 import { engagement } from "@/lib/sources/reddit";
+import { latinShare } from "./trending";
 
 /** A group of posts before metrics are computed. */
 export interface Draft {
@@ -171,7 +172,7 @@ const RECURRING_TITLE = /\b(daily|weekly|monthly)\b.*\b(thread|megathread)\b|\bm
  * category it shares (fashion and food read Howto & Style), so which videos
  * belong is the model's call, and videos carry their own reaction anyway.
  */
-const strongTrend = (p: Post) => !!p.trend && p.source !== "youtube" && (
+const strongTrend = (p: Post) => !!p.trend && p.source !== "youtube" && latinShare(p.title) >= 0.5 && (
   (p.trend.rank ?? 99) <= 10 ||
   (p.trend.volume ?? 0) >= (p.source === "news" ? 5 : 20_000)
 );

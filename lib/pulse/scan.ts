@@ -16,7 +16,7 @@ import * as yt from "@/lib/sources/youtube";
 import { store } from "@/lib/store";
 import { approvedCommunities, withApproved } from "@/lib/suggestions";
 import type { CommunityVolume, NicheScan, Post, Signal, SignalsScan, SourceRun, Topic, WebMentions } from "@/lib/types";
-import { pool, shortQuery } from "@/lib/utils";
+import { pool, shortQuery, terms } from "@/lib/utils";
 import { attachLeftovers, clusterByRules, clusterWithAI, keepStrongTrends, type Draft } from "./cluster";
 import { buildTopics, fadeWithAge, rankCalls, recencyWeight, rescore } from "./score";
 import { classifyTrends, trendPosts } from "./trending";
@@ -73,12 +73,45 @@ function rank(p: Post): number {
  */
 export const RECURRING = /\b(daily|weekly|monthly)\b.*\b(thread|megathread)\b|\bmega ?thread\b|simple questions|promotional content|self[- ]promo|\b(rate|moronic) monday\b|what are you (reading|watching|listening)/i;
 
-/** For models with small request limits: the 25 strongest trends, 40 strongest posts and 15 newest articles. */
+const GENERIC_HEADLINE = new Set([
+  "new", "album", "albums", "release", "releases", "released", "single", "song", "songs", "track", "music", "video", "official",
+  "tour", "tours", "concert", "concerts", "festival", "show", "shows", "live", "date", "dates", "announce", "announces", "announced",
+  "first", "year", "years", "2026", "2027", "india", "indian", "world", "global", "launch", "launches", "trailer", "film", "movie",
+  "season", "episode", "series", "week", "today", "day", "news", "update", "updates", "price", "review", "watch", "best", "top",
+]);
+
+/**
+ * Articles ordered by how widely their story is covered: how many other
+ * outlets ran a headline sharing two of its distinctive words, then newest.
+ * Six outlets on one concert beat one outlet's listicle, however recent.
+ */
+export function byCoverage(list: Post[]): Post[] {
+  // Names (people, places, events) identify a story; "new album release" doesn't.
+  const names = (title: string) => new Set(
+    title.split(/[^\p{L}\p{N}'’]+/u).slice(1).filter((w) => /^\p{Lu}/u.test(w) && w.length > 2).map((w) => w.toLowerCase().replace(/['’]s$/, "")),
+  );
+  const words = list.map((p) => new Set([...terms(p.title)].filter((x) => names(p.title).has(x))));
+  const df = new Map<string, number>();
+  for (const w of words) for (const x of w) df.set(x, (df.get(x) ?? 0) + 1);
+  // Headline words that name no particular story, and words in nearly every result.
+  const rare = (x: string) => !GENERIC_HEADLINE.has(x) && (df.get(x) ?? 0) <= Math.max(4, list.length * 0.4);
+  const coverage = list.map((p, i) => {
+    const mine = [...words[i]].filter(rare);
+    const outlets = new Set<string>();
+    list.forEach((q, j) => { if (j !== i && q.community !== p.community && mine.filter((x) => words[j].has(x)).length >= 2) outlets.add(q.community); });
+    return outlets.size;
+  });
+  return list.map((p, i) => ({ p, c: coverage[i] }))
+    .sort((a, b) => b.c - a.c || Date.parse(b.p.createdAt ?? "") - Date.parse(a.p.createdAt ?? ""))
+    .map((x) => x.p);
+}
+
+/** For models with small request limits: the 25 strongest trends, 30 strongest posts and the 25 most-covered articles. */
 function compactForSmallModels(selected: Post[]): Post[] {
   const strength = (p: Post) => (p.trend?.volume ?? 0) + (p.trend?.rank ? (100 - p.trend.rank) * 1000 : 0);
   const trends = selected.filter((p) => p.trend).sort((a, b) => strength(b) - strength(a)).slice(0, 25);
-  const rest = selected.filter((p) => !p.trend && !p.id.startsWith("gn:")).slice(0, 40);
-  const articles = selected.filter((p) => p.id.startsWith("gn:")).slice(0, 15);
+  const rest = selected.filter((p) => !p.trend && !p.id.startsWith("gn:")).slice(0, 30);
+  const articles = selected.filter((p) => p.id.startsWith("gn:")).slice(0, 25);
   return [...rest, ...trends, ...articles];
 }
 
@@ -236,7 +269,7 @@ export async function scanNiche(nicheId: string, opts: { ai?: boolean } = {}): P
     }
     sources.push({ source: "Google News (events, launches, releases)", ok: articles.size > 0, count: articles.size, note: notes.join("; ") || undefined });
   }
-  const news = [...articles.values()].sort((a, b) => Date.parse(b.createdAt ?? "") - Date.parse(a.createdAt ?? "")).slice(0, 60);
+  const news = byCoverage([...articles.values()]).slice(0, 60);
 
   // 5. Community volume, changes daily, so read at most once a day.
   const volume = await readVolume(niche, previous);
