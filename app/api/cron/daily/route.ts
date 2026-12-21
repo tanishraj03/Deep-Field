@@ -1,9 +1,16 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isCron } from "@/lib/auth";
-import { startSystemJob } from "@/lib/scan-jobs";
+import { resumeStalled, startSystemJob } from "@/lib/scan-jobs";
 import { claimDue } from "@/lib/schedule";
 
 export const dynamic = "force-dynamic";
+
+/**
+ * Vercel Cron (vercel.json, "30 3 * * *" = 9:00 IST) only promises the hour on
+ * the Hobby plan: it can fire anywhere from 8:30 to 9:29 IST. A wake up to
+ * this early still counts for the 9:00 scan, so it isn't skipped for the day.
+ */
+const VERCEL_CRON_EARLY_MINUTES = 30;
 
 /**
  * The daily scan's trigger, called by Vercel Cron (vercel.json) and by the
@@ -12,12 +19,22 @@ export const dynamic = "force-dynamic";
  * finds the day already claimed. The scan itself runs as a server-side job
  * (lib/scan-jobs.ts), one niche per request, on the server's own keys.
  * ?force=1 (the workflow's manual run) skips the schedule check.
+ *
+ * Every wake also resumes any scan, the daily one or someone's own, that
+ * stalled partway in the last day.
  */
 export async function GET(req: NextRequest) {
   if (!isCron(req)) return NextResponse.json({ ok: false, error: "Not found." }, { status: 404 });
   const force = req.nextUrl.searchParams.get("force") === "1";
-  const claim = force ? { due: true, reason: "Run by hand." } : await claimDue();
-  if (!claim.due) return NextResponse.json({ ok: true, started: false, reason: claim.reason });
-  const job = await startSystemJob(req.nextUrl.origin);
-  return NextResponse.json({ ok: true, started: true, reason: claim.reason, job: { id: job.id, items: job.items.length } });
+  const fromVercel = (req.headers.get("user-agent") ?? "").startsWith("vercel-cron");
+  const claim = force ? { due: true, reason: "Run by hand." } : await claimDue(Date.now(), fromVercel ? VERCEL_CRON_EARLY_MINUTES : 0);
+  const job = claim.due ? await startSystemJob(req.nextUrl.origin) : null;
+  const resumed = await resumeStalled(req.nextUrl.origin).catch((e) => {
+    console.error("Resuming stalled scans failed:", e);
+    return 0;
+  });
+  return NextResponse.json({
+    ok: true, started: !!job, reason: claim.reason, resumed,
+    ...(job && { job: { id: job.id, items: job.items.length } }),
+  });
 }

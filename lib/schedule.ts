@@ -45,13 +45,18 @@ export async function saveSchedule(patch: { enabled?: boolean; hour?: number }):
   return next;
 }
 
-/** Is the scan due now? If so, mark today as run, so only one wake gets "yes". */
-export async function claimDue(at = Date.now()): Promise<{ due: boolean; reason: string }> {
+/**
+ * Is the scan due now? If so, mark today as run, so only one wake gets "yes".
+ * earlyMinutes lets a caller that can't promise the minute it wakes (Vercel
+ * Cron on the Hobby plan fires anywhere in its hour) count a wake that comes
+ * shortly before the set hour, rather than miss the day.
+ */
+export async function claimDue(at = Date.now(), earlyMinutes = 0): Promise<{ due: boolean; reason: string }> {
   const s = await getSchedule();
-  const now = istNow(at);
+  const now = istNow(at + earlyMinutes * 60_000);
   if (!s.enabled) return { due: false, reason: "Automatic scans are turned off in Settings." };
   if (s.lastRun === now.date) return { due: false, reason: `Already ran today (${s.lastRunAt ?? s.lastRun}).` };
-  if (now.hour < s.hour) return { due: false, reason: `Scheduled for ${s.hour}:00 IST; it is ${now.hour}:xx.` };
+  if (now.hour < s.hour) return { due: false, reason: `Scheduled for ${s.hour}:00 IST; it is ${istNow(at).hour}:xx.` };
   await store.set(KEY, { ...s, lastRun: now.date, lastRunAt: new Date(at).toISOString() });
   return { due: true, reason: `Running the ${s.hour}:00 IST scan.` };
 }

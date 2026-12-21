@@ -47,6 +47,28 @@ export const STALL_MS = 6 * 60_000;
 
 export const isStalled = (j: ScanJob) => j.status === "running" && Date.now() - Date.parse(j.updatedAt) > STALL_MS;
 
+/**
+ * A step gives up on its item after this long and moves on to the next. A
+ * request may run 300 s in all (maxDuration on /api/scan/step); a niche
+ * usually takes 2–4 minutes, but a slow source or a rate-limited AI call can
+ * push it past 300 s, and a step killed by the time limit never starts the
+ * next one, so the whole scan would stop there.
+ */
+const STEP_BUDGET_MS = 230_000;
+/** The daily cron's watchdog resumes stalled scans started within this long. */
+const RESUME_WITHIN_MS = 24 * 60 * 60_000;
+
+/**
+ * Where the steps are sent. The public production address whenever there is
+ * one: a request's own origin can be a deployment-specific URL (Vercel Cron
+ * calls those), and Vercel puts those behind its login wall, so a step sent
+ * there never arrives and the scan never starts.
+ */
+export function siteOrigin(fallback: string): string {
+  const prod = process.env.VERCEL_ENV === "production" ? process.env.VERCEL_PROJECT_PRODUCTION_URL : undefined;
+  return prod ? `https://${prod}` : fallback;
+}
+
 export async function getJob(uid: string): Promise<ScanJob | null> {
   return (await store.get<ScanJob>(jobKey(uid)).catch(() => null))?.value ?? null;
 }
@@ -65,15 +87,11 @@ export async function scanBlocked(user: User): Promise<{ error: string; needsKey
  * Start a scan of these niches (and the cross-internet signals), or carry on
  * with the one already running. A stalled job picks up where it stopped.
  */
-export async function startJob(user: User, niches: string[], signals: boolean, origin: string): Promise<ScanJob> {
+export async function startJob(user: User, niches: string[], signals: boolean, requestOrigin: string): Promise<ScanJob> {
+  const origin = siteOrigin(requestOrigin);
   const current = await getJob(user.id);
   if (current?.status === "running" && !isStalled(current)) return current;
-  if (current && isStalled(current)) {
-    const resumed = { ...current, origin, updatedAt: new Date().toISOString() };
-    await store.set(jobKey(user.id), resumed);
-    await kick(resumed);
-    return resumed;
-  }
+  if (current && isStalled(current)) return resume(current, origin);
   const items: JobItem[] = [
     ...(signals ? [{ id: "signals", label: "Spiking searches & pages" }] : []),
     ...niches.filter((n) => NICHE_BY_ID.has(n)).map((n) => ({ id: n, label: nicheLabel(n) })),
@@ -86,7 +104,8 @@ export async function startJob(user: User, niches: string[], signals: boolean, o
 }
 
 /** Start the daily scan of every niche and the signals, unless one is already running. */
-export async function startSystemJob(origin: string): Promise<ScanJob> {
+export async function startSystemJob(requestOrigin: string): Promise<ScanJob> {
+  const origin = siteOrigin(requestOrigin);
   const current = await getJob(SYSTEM_UID);
   if (current?.status === "running" && !isStalled(current)) return current;
   const now = new Date().toISOString();
@@ -97,16 +116,56 @@ export async function startSystemJob(origin: string): Promise<ScanJob> {
   return job;
 }
 
-/** Start the job's next step: a request to this same site, answered at once, worked in the background. */
+/** Carry on with a stalled job from the item it stopped at. */
+async function resume(job: ScanJob, origin: string): Promise<ScanJob> {
+  const resumed = { ...job, origin, updatedAt: new Date().toISOString() };
+  await store.set(jobKey(job.uid), resumed);
+  await kick(resumed);
+  return resumed;
+}
+
+/**
+ * The watchdog: resume every scan that stalled in the last day, with no one
+ * needing to press anything. The daily cron calls it on each wake.
+ */
+export async function resumeStalled(requestOrigin: string): Promise<number> {
+  const origin = siteOrigin(requestOrigin);
+  const jobs = (await store.list<ScanJob>("scanjob:")).map((d) => d.value);
+  const stalled = jobs.filter((j) => j && isStalled(j) && Date.now() - Date.parse(j.startedAt) < RESUME_WITHIN_MS);
+  await Promise.all(stalled.map((j) => resume(j, origin)));
+  return stalled.length;
+}
+
+/**
+ * Start the job's next step: a request to this same site, answered at once,
+ * worked in the background. Tried twice, since a missed start stalls the job.
+ */
 async function kick(job: ScanJob): Promise<void> {
   const token = sign({ jid: job.id, uid: job.uid, exp: Date.now() + 2 * 60 * 60_000 });
-  await fetch(`${job.origin}/api/scan/step`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(15_000),
-  }).catch(() => {
-    // If the next step couldn't be started, the job stalls and the page offers to resume it.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const res = await fetch(`${job.origin}/api/scan/step`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      redirect: "manual",
+      signal: AbortSignal.timeout(15_000),
+    }).catch(() => null);
+    if (res?.status === 202) return;
+    console.error(`Scan step for job ${job.id} not started (${res ? `HTTP ${res.status}` : "no answer"}) at ${job.origin}`);
+  }
+  // Still not started: the job stalls, and the watchdog or the page's "Resume scan" picks it up.
+}
+
+/** Scan one item, but give up after STEP_BUDGET_MS so the step can still start the next one. */
+async function scanWithinBudget(id: string, opts: { ignoreCooldown: boolean }) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("took too long, skipped this time")), STEP_BUDGET_MS);
   });
+  try {
+    return await Promise.race([scanItem(id, opts), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /** Who a step is for, from its token: null when it's forged or expired. */
@@ -140,33 +199,31 @@ export async function runStep(jid: string, uid: string): Promise<void> {
     await store.set(jobKey(uid), { ...job, status: "done", updatedAt: new Date().toISOString() });
     return;
   }
+  // Whatever goes wrong with this item, record it and go on to the next:
+  // a step that ends without calling finish() stops the whole scan.
   let result: JobResult;
-  if (uid === SYSTEM_UID) {
-    try {
-      const r = await runWithKeys(envKeys(), () => scanItem(item.id, { ignoreCooldown: true }));
+  try {
+    if (uid === SYSTEM_UID) {
+      const r = await runWithKeys(envKeys(), () => scanWithinBudget(item.id, { ignoreCooldown: true }));
       result = { ...item, ok: r.ok, detail: r.detail };
-    } catch (e) {
-      result = { ...item, ok: false, detail: (e as Error).message.slice(0, 160) };
+    } else {
+      const user = await getUser(uid);
+      if (!user || user.suspended) {
+        result = { ...item, ok: false, detail: "account not available" };
+      } else {
+        const blocked = await scanBlocked(user);
+        if (blocked) {
+          // Same answer for every item that follows: end the job here.
+          const results = [...job.results, { ...item, ok: false, detail: blocked.error }];
+          await store.set(jobKey(uid), { ...job, results, status: "done", updatedAt: new Date().toISOString() });
+          return;
+        }
+        const r = await runWithKeys(await keysFor(user), () => scanWithinBudget(item.id, { ignoreCooldown: false }));
+        result = { ...item, ok: r.ok, detail: r.detail };
+      }
     }
-    return finish(jid, uid, result);
-  }
-  const user = await getUser(uid);
-  if (!user || user.suspended) {
-    result = { ...item, ok: false, detail: "account not available" };
-  } else {
-    const blocked = await scanBlocked(user);
-    if (blocked) {
-      // Same answer for every item that follows: end the job here.
-      const results = [...job.results, { ...item, ok: false, detail: blocked.error }];
-      await store.set(jobKey(uid), { ...job, results, status: "done", updatedAt: new Date().toISOString() });
-      return;
-    }
-    try {
-      const r = await runWithKeys(await keysFor(user), () => scanItem(item.id, { ignoreCooldown: false }));
-      result = { ...item, ok: r.ok, detail: r.detail };
-    } catch (e) {
-      result = { ...item, ok: false, detail: (e as Error).message.slice(0, 160) };
-    }
+  } catch (e) {
+    result = { ...item, ok: false, detail: (e as Error).message.slice(0, 160) };
   }
   return finish(jid, uid, result);
 }
