@@ -27,7 +27,8 @@ Return JSON only: {"items":[{"i": index, "n": "niche id"}]}, listing only the it
 Rules:
 - Pick the single best niche id from the list. Leave an item out when no creator in any of these niches would make content about it (foreign-language trends you cannot place, fan-account birthday tags, spam, political slogans with no wider story).
 - Hashtags and names count: "#AUSvNZ" is cricket, so sports; a film or actor is entertainment; a phone or AI model is tech-ai; a stock, bank or budget story is money.
-- News and current affairs go to "news" unless they clearly belong to a more specific niche.
+- News and current affairs go to "news" unless they clearly belong to a more specific niche. Politics, elections, courts, crime and government always go to "news", never to careers, money or life, unless the story is plainly about jobs, markets or relationships.
+- Concerts, tours and music festivals go to "music"; film and OTT releases, premieres and award shows to "entertainment"; matches and tournaments to "sports"; product launches to "tech-ai" or "auto".
 - Videos go to the niche of what the video is about (a film trailer: entertainment; a match highlight: sports; a song: music; a vlog: life).
 - Reels audio goes to the niche of the Reels format it is used for (outfit reveals: fashion; workouts: fitness), or "music" when the format is general.`;
 

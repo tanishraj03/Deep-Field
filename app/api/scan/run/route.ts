@@ -2,7 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { withUser } from "@/lib/auth";
 import { NICHE_BY_ID } from "@/lib/niches";
 import { track } from "@/lib/platform";
-import { getJob, isStalled, resume, scanBlocked, startJob, type ScanJob } from "@/lib/scan-jobs";
+import { getJob, isStalled, resume, resumeStalled, scanBlocked, startJob, type ScanJob } from "@/lib/scan-jobs";
+
+let lastPump = 0;
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +22,12 @@ export async function GET(req: NextRequest) {
   return withUser(async (user) => {
     let job = await getJob(user.id);
     if (job && isStalled(job) && Date.now() - Date.parse(job.startedAt) < 24 * 60 * 60_000) job = await resume(job, req.nextUrl.origin);
+    // Anyone with the app open also carries on other stalled scans (the daily
+    // one included), at most once a minute per server instance.
+    if (Date.now() - lastPump > 60_000) {
+      lastPump = Date.now();
+      await resumeStalled(req.nextUrl.origin).catch(() => {});
+    }
     return NextResponse.json({ ok: true, job: view(job) });
   });
 }

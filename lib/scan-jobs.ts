@@ -180,11 +180,19 @@ async function kick(job: ScanJob): Promise<void> {
   }
 }
 
-/** Scan one item, but give up after STEP_BUDGET_MS so the step can still start the next one. */
-async function scanWithinBudget(id: string, opts: { ignoreCooldown: boolean }) {
+/**
+ * A step starts another item in the same request only this early, so that
+ * item still has ~190 s before the request's 300 s limit (budgetLeft).
+ */
+const SAME_STEP_WINDOW_MS = 90_000;
+/** What an item may take: STEP_BUDGET_MS, or less when it is a later item in the same request. */
+const budgetLeft = (stepStart: number) => Math.min(STEP_BUDGET_MS, 280_000 - (Date.now() - stepStart));
+
+/** Scan one item, but give up after `budget` ms so the step can still record it and go on. */
+async function scanWithinBudget(id: string, opts: { ignoreCooldown: boolean }, budget = STEP_BUDGET_MS) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("took too long, skipped this time")), STEP_BUDGET_MS);
+    timer = setTimeout(() => reject(new Error("took too long, skipped this time")), budget);
   });
   try {
     return await Promise.race([scanItem(id, opts), timeout]);
@@ -216,7 +224,7 @@ export async function scanItem(id: string, opts: { ignoreCooldown: boolean }): P
 }
 
 /** One step: scan the job's next item with its owner's keys, record it, and start the step after. */
-export async function runStep(jid: string, uid: string): Promise<void> {
+export async function runStep(jid: string, uid: string, stepStart = Date.now()): Promise<void> {
   const job = await getJob(uid);
   if (!job || job.id !== jid || job.status !== "running") return;
   const item = job.items[job.results.length];
@@ -232,7 +240,7 @@ export async function runStep(jid: string, uid: string): Promise<void> {
   let result: JobResult;
   try {
     if (uid === SYSTEM_UID) {
-      const r = await runWithKeys(envKeys(), () => scanWithinBudget(item.id, { ignoreCooldown: true }));
+      const r = await runWithKeys(envKeys(), () => scanWithinBudget(item.id, { ignoreCooldown: true }, budgetLeft(stepStart)));
       result = { ...item, ok: r.ok, detail: r.detail };
     } else {
       const user = await getUser(uid);
@@ -246,23 +254,28 @@ export async function runStep(jid: string, uid: string): Promise<void> {
           await store.set(jobKey(uid), { ...job, results, status: "done", updatedAt: new Date().toISOString() });
           return;
         }
-        const r = await runWithKeys(await keysFor(user), () => scanWithinBudget(item.id, { ignoreCooldown: false }));
+        const r = await runWithKeys(await keysFor(user), () => scanWithinBudget(item.id, { ignoreCooldown: false }, budgetLeft(stepStart)));
         result = { ...item, ok: r.ok, detail: r.detail };
       }
     }
   } catch (e) {
     result = { ...item, ok: false, detail: (e as Error).message.slice(0, 160) };
   }
-  return finish(jid, uid, result);
+  const next = await finish(jid, uid, result);
+  if (next?.status !== "running") return;
+  // Time left in this request: take the next item here rather than spend
+  // one of the chain's few hops on it (Vercel allows ~4; see the top).
+  if (Date.now() - stepStart < SAME_STEP_WINDOW_MS) return runStep(jid, uid, stepStart);
+  await kick(next);
 }
 
-/** Record one item's result and start the next step, or close the job. */
-async function finish(jid: string, uid: string, result: JobResult): Promise<void> {
+/** Record one item's result, or close the job. Returns the job as saved, or null if it was replaced. */
+async function finish(jid: string, uid: string, result: JobResult): Promise<ScanJob | null> {
   // Re-read in case the job was replaced while this item scanned.
   const latest = await getJob(uid);
-  if (!latest || latest.id !== jid) return;
+  if (!latest || latest.id !== jid) return null;
   const results = [...latest.results, result];
   const next: ScanJob = { ...latest, results, status: results.length >= latest.items.length ? "done" : "running", updatedAt: new Date().toISOString() };
   await store.set(jobKey(uid), next);
-  if (next.status === "running") await kick(next);
+  return next;
 }

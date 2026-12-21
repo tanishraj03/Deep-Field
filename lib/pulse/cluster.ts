@@ -24,9 +24,9 @@ interface ModelTopic {
   questions?: unknown; angles?: unknown; posts?: unknown;
 }
 
-export async function clusterWithAI(modelId: string, nicheLabel: string, posts: Post[], maxTokens = 8000) {
+export async function clusterWithAI(modelId: string, nicheLabel: string, posts: Post[], maxTokens = 8000, blurb?: string) {
   const { data, model } = await completeJSON<{ topics?: ModelTopic[] }>(
-    modelId, CLUSTER_SYSTEM, clusterUser(nicheLabel, posts), maxTokens,
+    modelId, CLUSTER_SYSTEM, clusterUser(nicheLabel, posts, blurb), maxTokens,
   );
   const used = new Set<number>();
   const drafts: Draft[] = [];

@@ -193,8 +193,13 @@ export function verdictOf(t: Pick<Topic, "heatDelta" | "metrics">, posts: Post[]
   for (const src of ["bluesky", "instagram", "mastodon"] as const) {
     if (list(src).length) att(src === "instagram" ? 6 : 3, on(src)!.label);
   }
+  // News articles from the niche's searches: how many outlets are covering it.
+  const articles = posts.filter((p) => !p.trend && p.source === "news");
+  const outletCount = new Set(articles.map((p) => p.community)).size;
+  // Several outlets on one event in a few days is a story people are following.
+  if (outletCount) att(outletCount >= 8 ? 14 : outletCount >= 5 ? 11 : outletCount >= 3 ? 7 : 2, `Covered by ${outletCount} ${outletCount === 1 ? "outlet" : "outlets"} in the last 3 days`);
   // The threads: real people arguing about it is what makes content land.
-  const threads = posts.filter((p) => !p.trend);
+  const threads = posts.filter((p) => !p.trend && p.source !== "news");
   const comments = threads.reduce((a, p) => a + (p.comments ?? 0), 0);
   if (threads.length) {
     const pts = comments >= 3000 ? 12 : comments >= 800 ? 9 : comments >= 200 ? 6 : comments >= 40 ? 3 : 1;
@@ -211,20 +216,20 @@ export function verdictOf(t: Pick<Topic, "heatDelta" | "metrics">, posts: Post[]
   const newest = Math.min(...posts.map((p) => (p.trend ? 0 : HOURS(p.createdAt, now))));
   if (x?.trend?.rising) mom(10, `Climbing X's trending list${x.trend.hoursOn !== undefined && x.trend.hoursOn <= 3 ? `, on it for ${Math.max(1, Math.round(x.trend.hoursOn))}h` : ""}`);
   else if (x?.trend?.hoursOn !== undefined && x.trend.hoursOn <= 3) mom(6, `Just started trending on X (${Math.max(1, Math.round(x.trend.hoursOn))}h ago)`);
-  const freshThreads = threads.filter((p) => HOURS(p.createdAt, now) <= 24).length;
-  if (freshThreads >= 3) mom(8, `${freshThreads} new posts in the last 24 hours`);
-  else if (freshThreads >= 1) mom(4, `New posts in the last 24 hours`);
+  const freshThreads = [...threads, ...articles].filter((p) => HOURS(p.createdAt, now) <= 24).length;
+  if (freshThreads >= 3) mom(8, `${freshThreads} new posts and stories in the last 24 hours`);
+  else if (freshThreads >= 1) mom(4, `New posts or stories in the last 24 hours`);
   if (newest <= 24 && lines.length) mom(8, "On today's trending lists", 0);
   if (t.heatDelta !== null && t.heatDelta >= 5) mom(6, `Heating up: up ${t.heatDelta} since the last scan`);
   if (m.perHour >= 300) mom(5, `~${compact(m.perHour)} reactions an hour`);
   momentum = Math.min(OPPORTUNITY.momentum, momentum);
 
   // Reach: how many platforms, and both India and the world.
-  const platforms = new Set([...lines.map((l) => l.source), ...threads.map((p) => p.source)]);
+  const platforms = new Set([...lines.map((l) => l.source), ...threads.map((p) => p.source), ...articles.map((p) => p.source)]);
   const both = posts.some((p) => p.region === "IN") && posts.some((p) => p.region === "GLOBAL");
   // One platform is still reach when it's near the top of that platform's list.
   const topTen = posts.some((p) => (p.trend?.rank ?? 99) <= 10);
-  let reach = [0, topTen ? 5 : 0, 8, 13, 17][Math.min(4, platforms.size)] + (both ? 3 : 0);
+  let reach = [0, topTen || outletCount >= 3 ? 5 : 0, 8, 13, 17][Math.min(4, platforms.size)] + (both ? 3 : 0);
   reach = Math.min(OPPORTUNITY.reach, reach);
   if (platforms.size >= 3) good.push({ pts: reach, text: `On ${platforms.size} platforms: ${[...platforms].map(platformName).join(", ")}` });
   else if (platforms.size === 1) risks.push(`Only on ${platformName([...platforms][0])} so far`);
@@ -248,7 +253,8 @@ export function verdictOf(t: Pick<Topic, "heatDelta" | "metrics">, posts: Post[]
   } else if (!freshThreads && !lines.length && threads.length) {
     risks.push("No new posts in the last 24 hours");
   }
-  if (m.perHour < 20 && !lines.length) risks.push("Slow reaction: under 20 an hour");
+  // Reaction per hour only means something for posts that have reactions.
+  if (m.perHour < 20 && !lines.length && !articles.length) risks.push("Slow reaction: under 20 an hour");
   crowding = Math.min(OPPORTUNITY.crowding, crowding);
 
   const score = Math.round(Math.max(0, Math.min(100, attention + momentum + reach - crowding)));

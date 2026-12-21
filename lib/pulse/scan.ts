@@ -28,7 +28,7 @@ export const summaryKey = (niche: string) => `summary:${niche}`;
 export const SIGNALS_KEY = "signals";
 
 /** Bump when scoring changes, so stored summaries are re-scored from their full scans. */
-const SCORE_VERSION = 10;
+const SCORE_VERSION = 11;
 
 /**
  * A scan cut down to what the Pulse board shows, no posts, angles or
@@ -73,12 +73,13 @@ function rank(p: Post): number {
  */
 export const RECURRING = /\b(daily|weekly|monthly)\b.*\b(thread|megathread)\b|\bmega ?thread\b|simple questions|promotional content|self[- ]promo|\b(rate|moronic) monday\b|what are you (reading|watching|listening)/i;
 
-/** For models with small request limits: the 25 strongest trends and the 45 strongest posts. */
+/** For models with small request limits: the 25 strongest trends, 40 strongest posts and 15 newest articles. */
 function compactForSmallModels(selected: Post[]): Post[] {
   const strength = (p: Post) => (p.trend?.volume ?? 0) + (p.trend?.rank ? (100 - p.trend.rank) * 1000 : 0);
   const trends = selected.filter((p) => p.trend).sort((a, b) => strength(b) - strength(a)).slice(0, 25);
-  const rest = selected.filter((p) => !p.trend).slice(0, 45);
-  return [...rest, ...trends];
+  const rest = selected.filter((p) => !p.trend && !p.id.startsWith("gn:")).slice(0, 40);
+  const articles = selected.filter((p) => p.id.startsWith("gn:")).slice(0, 15);
+  return [...rest, ...trends, ...articles];
 }
 
 /** Keep the strongest posts, without letting one region crowd out the other. */
@@ -218,6 +219,25 @@ export async function scanNiche(nicheId: string, opts: { ai?: boolean } = {}): P
     }
   }
 
+  // 4b. What's happening in the niche in the last 3 days, from Google News:
+  // concerts, launches, releases, matches. Kept apart from `posts` until the
+  // sample is drawn, since articles carry no reaction counts to rank on.
+  const articles = new Map<string, Post>();
+  if (niche.newsQueries) {
+    const notes: string[] = [];
+    for (const region of ["IN", "GLOBAL"] as RegionCode[]) {
+      for (const q of niche.newsQueries[region]) {
+        try {
+          for (const p of (await gnews.search(q, region === "IN", 3)).slice(0, 25)) if (!articles.has(p.id)) articles.set(p.id, p);
+        } catch (e) {
+          notes.push(`"${q}": ${errMessage(e)}`);
+        }
+      }
+    }
+    sources.push({ source: "Google News (events, launches, releases)", ok: articles.size > 0, count: articles.size, note: notes.join("; ") || undefined });
+  }
+  const news = [...articles.values()].sort((a, b) => Date.parse(b.createdAt ?? "") - Date.parse(a.createdAt ?? "")).slice(0, 60);
+
   // 5. Community volume, changes daily, so read at most once a day.
   const volume = await readVolume(niche, previous);
 
@@ -233,8 +253,9 @@ export async function scanNiche(nicheId: string, opts: { ai?: boolean } = {}): P
   lap("hn/youtube/volume");
   // 7. Group into conversations. Trends carry no reaction counts, so they'd
   // never make the cut on engagement: they always go in, on top of the sample.
-  const selected = [...selectForClustering([...posts.values()]), ...trending];
+  const selected = [...selectForClustering([...posts.values()]), ...trending, ...news];
   add(trending);
+  add(news);
   let drafts: Draft[] = [];
   let model: string | null = null;
   let aiNote: string | undefined;
@@ -246,7 +267,7 @@ export async function scanNiche(nicheId: string, opts: { ai?: boolean } = {}): P
       // trends and posts only, and ask for a shorter answer.
       const small = slot.provider === "groq";
       try {
-        const r = await clusterWithAI(slot.id, niche.label, small ? compactForSmallModels(selected) : selected, small ? 2500 : 8000);
+        const r = await clusterWithAI(slot.id, niche.label, small ? compactForSmallModels(selected) : selected, small ? 2500 : 8000, niche.blurb);
         if (r.drafts.length) { drafts = r.drafts; model = r.model; break; }
         failures.push(`${slot.label}: no usable topics`);
       } catch (e) {

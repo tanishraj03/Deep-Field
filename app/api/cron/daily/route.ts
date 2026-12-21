@@ -21,7 +21,11 @@ const VERCEL_CRON_EARLY_MINUTES = 30;
  * ?force=1 (the workflow's manual run) skips the schedule check.
  *
  * Every wake also resumes any scan, the daily one or someone's own, that
- * stalled partway in the last day.
+ * stalled partway in the last day. Vercel stops a scan's chain of steps
+ * every few niches (lib/scan-jobs.ts), so vercel.json also schedules this
+ * route ~14 more times between 9 and 12:30 IST (?pump=n only makes each
+ * entry distinct): each is a once-a-day cron the Hobby plan allows, firing
+ * at a random minute in its hour, and each carries the scan on.
  */
 export async function GET(req: NextRequest) {
   if (!isCron(req)) return NextResponse.json({ ok: false, error: "Not found." }, { status: 404 });

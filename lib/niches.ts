@@ -31,6 +31,13 @@ export interface Niche {
   hackerNews?: boolean;
   /** Terms that route a cross-niche signal (Google Trends, Wikipedia) here. */
   keywords: string[];
+  /**
+   * Google News searches for what's happening in the niche in the last few
+   * days, India and global: events, launches, releases, results. Reddit's
+   * archive runs days behind and the trending lists only catch the very
+   * biggest moments; these catch the concert, the launch, the match.
+   */
+  newsQueries?: Record<RegionCode, string[]>;
 }
 
 const CURATED: Omit<Niche, "core">[] = [
@@ -45,6 +52,7 @@ const CURATED: Omit<Niche, "core">[] = [
     youtubeCategory: "28",
     hackerNews: true,
     keywords: ["ai", "gpt", "openai", "gemini", "iphone", "android", "apple", "google", "samsung", "chip", "nvidia", "software", "app", "robot", "llm"],
+    newsQueries: { IN: ["AI launch India", "smartphone launch India"], GLOBAL: ["AI model launch", "tech launch event"] },
   },
   {
     id: "money",
@@ -55,6 +63,7 @@ const CURATED: Omit<Niche, "core">[] = [
       GLOBAL: ["personalfinance", "stocks", "wallstreetbets", "investing", "CryptoCurrency"],
     },
     keywords: ["sensex", "nifty", "stock", "share", "ipo", "crypto", "bitcoin", "rupee", "inflation", "tax", "loan", "mutual fund", "gold", "rbi", "fed"],
+    newsQueries: { IN: ["Sensex Nifty", "IPO India"], GLOBAL: ["stock market", "crypto bitcoin"] },
   },
   {
     id: "startups",
@@ -65,6 +74,7 @@ const CURATED: Omit<Niche, "core">[] = [
       GLOBAL: ["startups", "Entrepreneur", "smallbusiness", "SaaS", "sidehustle"],
     },
     keywords: ["startup", "founder", "funding", "unicorn", "layoff", "d2c", "brand", "ceo", "acquisition"],
+    newsQueries: { IN: ["startup funding India", "startup layoffs India"], GLOBAL: ["startup funding round", "unicorn startup"] },
   },
   {
     id: "careers",
@@ -75,6 +85,7 @@ const CURATED: Omit<Niche, "core">[] = [
       GLOBAL: ["careerguidance", "jobs", "antiwork", "recruitinghell", "cscareerquestions"],
     },
     keywords: ["job", "salary", "hiring", "layoff", "interview", "resume", "office", "work from home", "appraisal", "career"],
+    newsQueries: { IN: ["layoffs India", "hiring jobs India"], GLOBAL: ["layoffs", "job market hiring"] },
   },
   {
     id: "fitness",
@@ -85,6 +96,7 @@ const CURATED: Omit<Niche, "core">[] = [
       GLOBAL: ["Fitness", "loseit", "nutrition", "Biohackers", "running", "GYM"],
     },
     keywords: ["gym", "workout", "diet", "protein", "weight loss", "ozempic", "fitness", "yoga", "health", "sleep", "creatine"],
+    newsQueries: { IN: ["marathon India", "fitness trend India"], GLOBAL: ["fitness trend", "weight loss study"] },
   },
   {
     id: "beauty",
@@ -96,6 +108,7 @@ const CURATED: Omit<Niche, "core">[] = [
     },
     youtubeCategory: "26",
     keywords: ["skincare", "makeup", "serum", "sunscreen", "hair", "beauty", "lipstick", "fragrance", "perfume"],
+    newsQueries: { IN: ["beauty launch India", "skincare brand India"], GLOBAL: ["beauty launch", "skincare trend"] },
   },
   {
     id: "fashion",
@@ -106,6 +119,7 @@ const CURATED: Omit<Niche, "core">[] = [
       GLOBAL: ["malefashionadvice", "femalefashionadvice", "streetwear", "Sneakers"],
     },
     keywords: ["fashion", "outfit", "sneaker", "streetwear", "saree", "kurta", "style", "zara", "nike"],
+    newsQueries: { IN: ["fashion week India", "designer collection India"], GLOBAL: ["fashion week", "sneaker release"] },
   },
   {
     id: "food",
@@ -116,6 +130,7 @@ const CURATED: Omit<Niche, "core">[] = [
       GLOBAL: ["Cooking", "food", "EatCheapAndHealthy", "recipes"],
     },
     keywords: ["recipe", "food", "restaurant", "zomato", "swiggy", "cooking", "chef", "coffee", "chai"],
+    newsQueries: { IN: ["food festival India", "restaurant viral India"], GLOBAL: ["food trend", "restaurant chain"] },
   },
   {
     id: "entertainment",
@@ -127,6 +142,7 @@ const CURATED: Omit<Niche, "core">[] = [
     },
     youtubeCategory: "24",
     keywords: ["movie", "film", "trailer", "box office", "netflix", "prime video", "series", "season", "actor", "actress", "bollywood", "celebrity", "ott"],
+    newsQueries: { IN: ["box office India", "OTT release this week"], GLOBAL: ["box office", "trailer release"] },
   },
   {
     id: "music",
@@ -138,6 +154,7 @@ const CURATED: Omit<Niche, "core">[] = [
     },
     youtubeCategory: "10",
     keywords: ["song", "album", "concert", "tour", "rapper", "singer", "spotify", "music", "grammy"],
+    newsQueries: { IN: ["concert India", "music festival India", "tour India"], GLOBAL: ["world tour concert", "music festival", "album release"] },
   },
   {
     id: "gaming",
@@ -149,6 +166,7 @@ const CURATED: Omit<Niche, "core">[] = [
     },
     youtubeCategory: "20",
     keywords: ["game", "gaming", "esports", "playstation", "xbox", "nintendo", "steam", "gta", "bgmi"],
+    newsQueries: { IN: ["BGMI tournament", "esports India"], GLOBAL: ["game release", "esports tournament"] },
   },
   {
     id: "sports",
@@ -160,6 +178,7 @@ const CURATED: Omit<Niche, "core">[] = [
     },
     youtubeCategory: "17",
     keywords: ["cricket", "ipl", "match", "football", "world cup", "f1", "nba", "kohli", "olympics", "league", "vs"],
+    newsQueries: { IN: ["cricket match India", "ISL football"], GLOBAL: ["Premier League", "NBA"] },
   },
   {
     id: "life",
@@ -171,6 +190,7 @@ const CURATED: Omit<Niche, "core">[] = [
     },
     youtubeCategory: "22",
     keywords: ["dating", "marriage", "wedding", "relationship", "parents", "breakup", "family"],
+    newsQueries: { IN: ["wedding trend India", "viral family India"], GLOBAL: ["dating trend", "relationships study"] },
   },
   {
     id: "news",
@@ -182,6 +202,7 @@ const CURATED: Omit<Niche, "core">[] = [
     },
     youtubeCategory: "25",
     keywords: ["election", "government", "minister", "court", "policy", "war", "protest", "president", "modi", "trump", "parliament"],
+    newsQueries: { IN: ["India news today"], GLOBAL: ["world news today"] },
   },
   {
     id: "internet",
@@ -193,6 +214,7 @@ const CURATED: Omit<Niche, "core">[] = [
     },
     youtubeCategory: "23",
     keywords: ["meme", "viral", "trend", "influencer", "youtuber", "drama", "reel", "roast"],
+    newsQueries: { IN: ["viral video India", "trending meme India"], GLOBAL: ["viral TikTok trend", "internet meme"] },
   },
   {
     id: "creators",
@@ -203,6 +225,7 @@ const CURATED: Omit<Niche, "core">[] = [
       GLOBAL: ["NewTubers", "youtubers", "socialmedia", "InstagramMarketing", "PartneredYoutube", "Instagram", "ContentCreators"],
     },
     keywords: ["instagram", "youtube", "tiktok", "algorithm", "creator", "followers", "reels", "shorts", "monetization", "linkedin"],
+    newsQueries: { IN: ["YouTuber India", "influencer India"], GLOBAL: ["YouTuber", "creator economy"] },
   },
   {
     id: "travel",
@@ -213,6 +236,7 @@ const CURATED: Omit<Niche, "core">[] = [
       GLOBAL: ["travel", "solotravel", "digitalnomad", "awardtravel"],
     },
     keywords: ["travel", "flight", "visa", "trip", "hotel", "airline", "indigo", "airport", "tourism"],
+    newsQueries: { IN: ["travel India tourists", "IndiGo flights"], GLOBAL: ["travel chaos airport", "tourism trend"] },
   },
   {
     id: "education",
@@ -223,6 +247,7 @@ const CURATED: Omit<Niche, "core">[] = [
       GLOBAL: ["college", "GradSchool", "languagelearning", "studytips"],
     },
     keywords: ["exam", "jee", "neet", "upsc", "college", "university", "student", "admission", "result", "cbse"],
+    newsQueries: { IN: ["exam results India", "CBSE JEE NEET"], GLOBAL: ["university students", "student visa"] },
   },
   {
     id: "auto",
@@ -234,6 +259,7 @@ const CURATED: Omit<Niche, "core">[] = [
     },
     youtubeCategory: "2",
     keywords: ["car", "ev", "tesla", "bike", "suv", "tata", "mahindra", "maruti", "electric vehicle", "launch"],
+    newsQueries: { IN: ["car launch India", "EV launch India"], GLOBAL: ["car launch", "EV sales"] },
   },
   {
     id: "cities",
@@ -244,6 +270,7 @@ const CURATED: Omit<Niche, "core">[] = [
       GLOBAL: ["nyc", "london", "sanfrancisco", "toronto"],
     },
     keywords: ["traffic", "metro", "rent", "flat", "pg", "rain", "pollution", "aqi", "bengaluru", "bangalore", "mumbai", "delhi", "city"],
+    newsQueries: { IN: ["Bengaluru Mumbai Delhi city"], GLOBAL: ["New York London city"] },
   },
 ];
 
@@ -253,11 +280,41 @@ const CURATED: Omit<Niche, "core">[] = [
  * be safe for work and post at least daily, ordered by posts per week.
  */
 const FOUND = (discovered as { niches?: Record<string, Partial<Record<RegionCode, (string | { name: string })[]>>> }).niches ?? {};
+
+/**
+ * Discovered communities that don't belong in the niche, from a hand review
+ * of lib/communities.json. Discovery matched on activity and name prefixes,
+ * so it pulled in r/law and r/medicine for careers and r/WorldofTanks for
+ * news; whatever those communities talk about then showed up as the niche's
+ * topics. Applied at merge, so re-running discovery can't bring them back.
+ */
+const NOT_IN: Record<string, string[]> = {
+  "tech-ai": ["IndianGaming", "pcmasterrace", "AndroidGaming", "elonmusk", "teslamotors", "techsales", "cscareerquestions", "techjobs", "AIDungeon", "AndroidEmulation", "iphonewallpapers", "startups", "technepal", "ProgrammerHumor", "Iphonerepair", "iphonehelp", "AndroidQuestions", "androidroot", "techsupport", "androidafterlife"],
+  money: ["Accounting", "FinancialCareers", "financestudents", "FinanceStudentsHub", "moneylaundering", "CryptoScams", "financeonloans", "churning", "MoneyDiariesACTIVE", "Silverbugs", "CryptoMoon", "CryptoMars", "Superstonk"],
+  startups: ["antiwork", "RealEstate", "productivity", "socialmedia", "Upwork", "WorkOnline", "restaurateur", "BusinessEmpireRichman", "businessanalyst", "businessanalysis", "copywriting", "MarketingResearch", "Etsy"],
+  careers: ["JEENEETards", "CATpreparation", "UPSC", "gate", "Indian_Academia", "Teachers", "nursing", "CasualUK", "sysadmin", "EngineeringStudents", "povertyfinance", "LawSchool", "law", "medicine", "workingmoms", "digitalnomad", "WorkersComp", "Jobs4Bitcoins", "engineering", "auscorp", "WorkForSmartLife", "ManagedByNarcissists", "consulting", "Accounting"],
+  fitness: ["vegan", "Garmin", "RunningCirclejerk", "sleep", "hiking", "backpain", "bjj", "Boxing", "MuayThai", "fitbit", "gymselfies", "AppleWatchFitness", "RunningShoeGeeks", "runningfashion", "gymsnark", "climbing", "FitnessMaterialHeaven", "GymFails", "Gymshark", "EatCheapAndHealthy", "MealPrepSunday", "PlantBasedDiet", "Posture", "triathlon", "cycling", "fitnessonline", "FitnessGirls"],
+  beauty: ["fragranceaustralia", "fragranceswap", "fragrancedeals", "makeupexchange", "BeautyBoxes", "BeautyEmpties", "wicked_edge", "beards", "HairTransplants", "Hairloss", "tressless", "minoxidil", "FemaleHairLoss", "lashextensions", "HairRemoval", "MakeupRehab", "makeuporganization"],
+  fashion: ["FashionReps", "fashionreps2", "Repsneakers", "sneakerreps", "SneakersReps", "FootballBootReps", "PrequelMemes", "BuyItForLife", "FashionQuestWorlds", "fashionsouls", "rolex", "Watches", "goodyearwelt", "sunglasses", "fashionphotography", "fashionhistory", "sneakermarket", "Fashion_Design", "fashiondesigner"],
+  food: ["vegan", "Costco", "traderjoes", "foodstamps", "1200isplenty", "Volumeeating", "foodbutforbabies", "FoodAllergies", "foodsafety", "veganfitness", "VeganBeauty", "vegan_travel", "veganparenting", "vegancirclejerkchat", "Veganivore", "foodlion", "Foodlottery", "Food_Pantry", "coffeeswap", "FoodieSnark", "smoking", "beer", "wine", "cocktails", "foodphotography"],
+  entertainment: ["animeindian", "Animey", "AnimeMirchi", "DesiMeta", "anime", "manga", "kpop", "popheads", "AnimeFigures", "animequestions", "anime_irl", "AnimeART", "AnimeReccomendations", "Animemes", "Animesuggest", "Animedubs", "AnimeSketch", "animememes", "AnimeMeme", "animenocontext", "animegifs", "Animewallpaper", "AnimeMusicVideos", "AnimeItaly", "comicbooks", "TaylorSwift", "filmphotography", "filmcameras", "Filmmaker4Filmmaker", "filmscoring", "filmes", "Filme", "witcher", "tolkienfans", "MovieBoxPro", "moviefinder", "Moviesinthemaking", "shittymoviedetails"],
+  music: ["Guitar", "guitarcirclejerk", "GuitarAmps", "guitars", "guitarlessons", "guitarplaying", "guitarrepair", "guitarmod", "GuitarHero", "drums", "piano", "Bass", "musictheory", "audioengineering", "musicproduction", "edmproduction", "MusicProductionTuts", "MusicProducerSpot", "MusicFeedback", "MusicPromotion", "musicmarketing", "HipHopCollabs", "MusicMatch", "MusicBattlestations", "MusicForConcentration", "MusicEd", "musichoarder", "kpopforsale", "kpopcollections", "KPopTights", "HipHopImages", "music_survivor", "Musicthemetime", "WeAreTheMusicMakers", "MusicInTheMaking", "musicians", "vinyl"],
+  gaming: ["gamedesign", "GameDevelopersOfIndia", "gamedevscreens", "gameDevClassifieds", "gamedev", "GameDevelopment", "gamemaker", "gameideas", "gameverifying", "steamfriend", "GamerPals", "steam_giveaway", "XboxSupport", "PS5HelpSupport", "steamsupport", "NintendoSwitchHelp", "ps5homebrew", "PS5_Jailbreak", "GamingPCBuildHelp", "buildapc", "gamemusic", "gamegrumps", "GameTheorists"],
+  sports: ["Cricket22", "CricketBuddies", "CricketWireless", "NBA2k", "fantasyfootball", "fantasybball", "fantasypremierleague", "footballcards", "FootballCardz", "soccercard", "footballmanagergames", "footballmanager", "Football_GM", "F1Game", "F1Manager", "F1MobileRacing", "f1models", "SoccerJerseys", "FootballBootReps", "NFL_Bulges", "NFLBETS", "SoccerCoachResources", "FootballCoach", "soccergirls", "NBAYoungboy", "running", "cycling", "chess"],
+  life: ["india", "IndiaSpeaks", "UniUK", "college", "ADHD", "ParentingADHD", "BabyBumps", "beyondthebump", "weddingplanning", "wedding", "depression", "Anxiety", "mentalhealth", "therapy"],
+  news: ["delhi", "hyderabad", "kolkata", "mumbai", "pune", "bangalore", "Chennai", "worldbuilding", "newsokunomoral", "newsokuexp", "newsokur", "WorldofTanks", "WorldEaters40k", "WorldConqueror4", "NewsWithJingjing", "WorldOfTanksBlitz", "worldofpvp", "WorldofDankmemes", "WorldofTanksConsole", "WorldOfDarkness", "worldcup", "WorldOfNintendo", "worldwarzthegame", "WorldWar2", "WorldMusic", "WorldOfWarcraftRetail", "worldtrigger", "WorldsBeyondNumber", "Worldpainter", "WorldofHorror", "NewsLadies", "anime_titties", "AskAnAmerican", "AskEurope", "law", "space", "science"],
+  internet: ["cats", "dogs", "aww", "Tinder", "ProgrammerHumor", "memecoins", "Memecoinhub", "memecoinmoonshots", "dankruto", "MemePiece", "dankgentina", "Memesbuenaonda", "DankAndrastianMemes", "DankMemesFromSite19", "Dankchristianmemes2", "dankchristianmemes", "DankLeft", "Memetallica", "memeuniverse", "MemeTemplatesOfficial", "ShitPostCrusaders", "LinkedInLunatics"],
+  creators: ["graphic_design", "InstagramShops", "davinciresolve", "AfterEffects", "premiere", "kdenlive", "canva", "youtubedl", "youtubetv", "youtubepremium", "YoutubeMusic", "photography", "videography", "VideoEditing", "YouTubeEditorsForHire", "editors", "LinkedInTips", "copywriting", "TikTok_gif", "youtubehaiku", "YoutubeChannelSharing", "YoutubePromotionn", "YoutubeSelfPromotion", "Youtubeviews", "YouTubeViewsSubs", "Youtubesubscribers", "tiktokRise"],
+  travel: ["Kerala", "aviation", "delta", "americanairlines", "flightattendants", "hiking", "camping", "backpacks", "BackpackBattles", "onebag", "traveltrailers", "vandwellers", "travelagents", "churning", "triptayopre", "triphop", "flightrising", "TravelTown"],
+  education: ["IndianTeenagers", "BITSPilani", "learndesign", "learntodraw", "explainlikeimfive", "AskHistorians", "LearnToReddit", "learnprogramming", "LearnToDrawTogether", "chemistry", "math", "learnmath", "Physics", "biology", "CollegeBasketball", "CollegeUltimateTeam", "collegehockey", "collegebaseball", "UniversityOfHouston", "UniversityOfWarwick", "UniversityofKentucky", "UniversityOfPunjab", "UniversityofVermont", "UniversityofKansas", "learnart", "LearnGuitar", "LearnCSGO", "LearnUselessTalents", "learnjavascript", "learndatascience", "datascience", "learnwelsh", "learnthai", "LearnFinnish", "learndutch", "learningfrench", "learn_arabic", "LearnJapanese", "French", "German", "Spanish", "Korean", "AcademicPsychology", "CollegeTextbook", "CollegeMemes"],
+  auto: ["formula1", "cycling", "ebikes", "bikefit", "BikeLA", "BikeMechanics", "bikeinottawa", "Bikebuilding", "bikebuilders", "TeslaSolar", "teslainvestorsclub", "teslaclassifieds", "CarPlay", "CarAV", "Justrolledintotheshop", "MotorcycleLogistics"],
+  cities: ["Goa"],
+};
 const MAX_COMMUNITIES = 100;
 const CORE = { IN: 6, GLOBAL: 10 } as const;
 
 function withCommunities(n: Omit<Niche, "core">): Niche {
-  const seen = new Set<string>();
+  const seen = new Set<string>((NOT_IN[n.id] ?? []).map((s) => s.toLowerCase()));
   const merge = (r: RegionCode) => [...n.subreddits[r], ...(FOUND[n.id]?.[r] ?? []).map((x) => (typeof x === "string" ? x : x.name))]
     .filter((s) => !seen.has(s.toLowerCase()) && seen.add(s.toLowerCase()));
   const IN = merge("IN");

@@ -34,6 +34,8 @@ Rules:
 - Lines like "#4 trending on X in India, 54K posts, climbing", "200K+ searches", "#3 trending on YouTube in India", "covered by 5+ outlets", "266,300 views yesterday", "#3 trending on Bluesky" or "trending Reels audio" are today's trending lists from X, Google, YouTube, Google News, Wikipedia, Bluesky and Instagram. List entries have no reaction counts, so never judge them by reaction. Put each trend in the conversation it is about, and lead with conversations that trend on several platforms.
 - A trend that fits this niche but matches no other posts is a topic of its own: creators want to ride what is trending right now. Include every strong one (top-10 on X, big search or view numbers, several platforms). Name it for what is actually happening (for "#AUSvsNZ" with "Tom Latham" trending: the match and what happened in it), and say in "whyNow" where and how high it is trending.
 - A topic needs at least 2 posts, unless a single post drew far more discussion than the rest, or it is a trend.
+- Every topic must be one a creator in THIS niche would make content about, judged by the niche's description. Communities drift: a jobs subreddit argues about politics, a city subreddit about cricket. Leave out any story that belongs to a different niche (politics and court cases are News, not Careers; a film is Entertainment, not Cities), however big it is. Fewer, on-niche topics beat a full list.
+- Events are prime content: concerts and tours, festivals, matches and tournaments, launches, premieres and releases, award shows, sales, exams and results. When posts or articles mention one that people are excited or arguing about, make it a topic, named with the event and, when given, where and when ("Diljit Dosanjh's Dil-Luminati tour hits Mumbai this weekend").
 - Every index must come from the list. A post belongs to at most one topic.
 - A topic is one specific story, not a subject. Only include a post if it is clearly about that exact story: for "iPhone Duo screen cracks", a post about an iPhone 17 bug or a general iPhone question does NOT belong. Leave loosely related posts out rather than padding a topic with them.
 - Write every title, summary, question and hook in English, whatever language the posts are in. Translate the gist; never copy a non-English post title as the topic title.
@@ -47,8 +49,8 @@ Rules:
 
 Style: never use em dashes; write with commas, colons or full stops instead.`;
 
-export function clusterUser(nicheLabel: string, posts: Post[]): string {
-  return `Niche: ${nicheLabel}
+export function clusterUser(nicheLabel: string, posts: Post[], blurb?: string): string {
+  return `Niche: ${nicheLabel}${blurb ? ` (${blurb})` : ""}
 Posts (${posts.length}):
 ${posts.map(postLine).join("\n")}`;
 }

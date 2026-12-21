@@ -34,9 +34,9 @@ function split(item: Item): { title: string; publisher: string } {
 
 const toIso = (d?: string) => (d && !Number.isNaN(Date.parse(d)) ? new Date(d).toISOString() : null);
 
-/** Articles about a query from the past week, newest Google ranks first. */
-export async function search(query: string, india: boolean): Promise<Post[]> {
-  const items = await feed(`https://news.google.com/rss/search?q=${encodeURIComponent(`${query} when:7d`)}&${edition(india)}`);
+/** Articles about a query from the past `days` (a week by default), newest Google ranks first. */
+export async function search(query: string, india: boolean, days = 7): Promise<Post[]> {
+  const items = await feed(`https://news.google.com/rss/search?q=${encodeURIComponent(`${query} when:${days}d`)}&${edition(india)}`);
   return items.map((it) => {
     const { title, publisher } = split(it);
     return {
