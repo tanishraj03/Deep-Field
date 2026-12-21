@@ -18,7 +18,8 @@ import { approvedCommunities, withApproved } from "@/lib/suggestions";
 import type { CommunityVolume, NicheScan, Post, Signal, SignalsScan, SourceRun, Topic, WebMentions } from "@/lib/types";
 import { pool, shortQuery } from "@/lib/utils";
 import { attachLeftovers, clusterByRules, clusterWithAI, type Draft } from "./cluster";
-import { buildTopics, fadeWithAge, recencyWeight, rescore } from "./score";
+import { buildTopics, fadeWithAge, rankCalls, recencyWeight, rescore } from "./score";
+import { classifyTrends, trendPosts } from "./trending";
 import { buildCreators } from "./creators";
 import { translateTopics } from "./translate";
 
@@ -27,7 +28,7 @@ export const summaryKey = (niche: string) => `summary:${niche}`;
 export const SIGNALS_KEY = "signals";
 
 /** Bump when scoring changes, so stored summaries are re-scored from their full scans. */
-const SCORE_VERSION = 8;
+const SCORE_VERSION = 9;
 
 /**
  * A scan cut down to what the Pulse board shows, no posts, angles or
@@ -212,9 +213,20 @@ export async function scanNiche(nicheId: string, opts: { ai?: boolean } = {}): P
   // 5. Community volume, changes daily, so read at most once a day.
   const volume = await readVolume(niche, previous);
 
+  // 6. What's trending on X, Google, the news, Wikipedia, Bluesky and Instagram
+  // for this niche, from the latest signals scan (lib/pulse/trending.ts).
+  const trending = trendPosts((await store.get<SignalsScan>(SIGNALS_KEY).catch(() => null))?.value ?? null, niche.id);
+  if (trending.length) {
+    const counts = new Map<string, number>();
+    for (const p of trending) counts.set(p.source, (counts.get(p.source) ?? 0) + 1);
+    sources.push({ source: "Trending elsewhere", ok: true, count: trending.length, note: [...counts].map(([s, n]) => `${s} ${n}`).join(", ") });
+  }
+
   lap("hn/youtube/volume");
-  // 6. Group into conversations.
-  const selected = selectForClustering([...posts.values()]);
+  // 7. Group into conversations. Trends carry no reaction counts, so they'd
+  // never make the cut on engagement: they always go in, on top of the sample.
+  const selected = [...selectForClustering([...posts.values()]), ...trending];
+  add(trending);
   let drafts: Draft[] = [];
   let model: string | null = null;
   let aiNote: string | undefined;
@@ -340,7 +352,18 @@ export async function scanSignals(): Promise<SignalsScan> {
   });
   if (indiaAudio) sources.push({ source: "Spotify India chart (kworb)", ok: true, count: indiaAudio.items.length });
 
-  const scan: SignalsScan = { scannedAt: new Date().toISOString(), signals, sources, instagramAudio, indiaAudio };
+  // Route every trend to the niche it belongs in, so niche scans can use it (lib/pulse/trending.ts).
+  const routed = await classifyTrends(signals, instagramAudio?.items ?? []);
+  const placed = routed.signals.filter((s) => s.niche).length + routed.audio.filter((a) => a.niche).length;
+  sources.push({
+    source: "Trends routed to niches", ok: !!routed.model, count: placed,
+    note: routed.model ? undefined : "No AI model answered, so trends were routed by keywords",
+  });
+
+  const scan: SignalsScan = {
+    scannedAt: new Date().toISOString(), signals: routed.signals, sources,
+    instagramAudio: instagramAudio && { ...instagramAudio, items: routed.audio }, indiaAudio,
+  };
   await store.set(SIGNALS_KEY, scan);
   invalidate();
   return scan;
@@ -350,6 +373,9 @@ export interface Pulse {
   scans: NicheScan[];
   signals: SignalsScan | null;
 }
+
+/** Make / test / skip within each niche, last, after learning has nudged the scores (score.ts rankCalls). */
+const callAll = (scans: NicheScan[]) => scans.map((s) => rankCalls(s, NICHE_BY_ID.get(s.niche)?.label ?? s.niche));
 
 const ORDER = new Map(NICHES.map((n, i) => [n.id, i]));
 const inOrder = (scans: NicheScan[]) =>
@@ -364,7 +390,7 @@ export async function loadPulse(): Promise<Pulse> {
     learningOrNull(),
   ]);
   const scans = inOrder(docs.map((d) => fadeWithAge(rescore(d.value))));
-  const value = { scans: learned ? applyLearning(scans, learned) : scans, signals: signals?.value ?? null };
+  const value = { scans: callAll(learned ? applyLearning(scans, learned) : scans), signals: signals?.value ?? null };
   fullCache = { at: Date.now(), value };
   return value;
 }
@@ -394,7 +420,7 @@ export async function loadSummaries(): Promise<Pulse> {
   }
   const scans = inOrder([...have.values()].map((s) => fadeWithAge(s)));
   // What creators reported back nudges verdicts as they are read (lib/feedback.ts).
-  const value = { scans: learned ? applyLearning(scans, learned) : scans, signals: signals?.value ?? null };
+  const value = { scans: callAll(learned ? applyLearning(scans, learned) : scans), signals: signals?.value ?? null };
   summariesCache = { at: Date.now(), value };
   return value;
 }
@@ -403,5 +429,5 @@ export async function loadScan(nicheId: string): Promise<NicheScan | null> {
   const [doc, learned] = await Promise.all([store.get<NicheScan>(scanKey(nicheId)), learningOrNull()]);
   if (!doc) return null;
   const scan = fadeWithAge(rescore(doc.value));
-  return learned ? applyLearning([scan], learned)[0] : scan;
+  return callAll(learned ? applyLearning([scan], learned) : [scan])[0];
 }

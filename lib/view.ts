@@ -11,11 +11,11 @@ export type RankBy = "heat" | "virality";
 
 /**
  * A topic stays on the feed while its newest thread is at most this old.
- * The Reddit archive the scans read runs days behind live Reddit, so a
- * tighter window would empty the feed; with live Reddit (API keys) it can
- * come down to 3.
+ * Generous on purpose: what goes viral isn't only what was posted today, and
+ * a fuller feed is better for ideation. Freshness ranks instead (scores fade
+ * as threads and scans age), so newer conversations still come first.
  */
-export const CURRENT_DAYS = 5;
+export const CURRENT_DAYS = 14;
 
 /** Is this topic still news? Judged by its newest thread, or by its scan for older summaries that don't record one. */
 export function isCurrent(t: Pick<Topic, "latestAt">, scannedAt: string, now = Date.now()): boolean {

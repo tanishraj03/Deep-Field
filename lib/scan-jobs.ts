@@ -33,6 +33,10 @@ export interface ScanJob {
   updatedAt: string;
   /** This site's address, for starting each next step. */
   origin: string;
+  /** Diagnostics: when the latest step began and on which item, and why the last step couldn't be started. */
+  stepStartedAt?: string;
+  stepItem?: string;
+  kickError?: string;
 }
 
 const jobKey = (uid: string) => `scanjob:${uid}`;
@@ -150,9 +154,15 @@ async function kick(job: ScanJob): Promise<void> {
       signal: AbortSignal.timeout(15_000),
     }).catch(() => null);
     if (res?.status === 202) return;
-    console.error(`Scan step for job ${job.id} not started (${res ? `HTTP ${res.status}` : "no answer"}) at ${job.origin}`);
+    const why = `${res ? `HTTP ${res.status}` : "no answer"} from ${job.origin} at ${new Date().toISOString()}`;
+    console.error(`Scan step for job ${job.id} not started: ${why}`);
+    if (attempt === 1) {
+      // Still not started: the job stalls, and the watchdog or the page's
+      // "Resume scan" picks it up. Note why on the job, where it can be read.
+      const latest = await getJob(job.uid).catch(() => null);
+      if (latest?.id === job.id) await store.set(jobKey(job.uid), { ...latest, kickError: why }).catch(() => {});
+    }
   }
-  // Still not started: the job stalls, and the watchdog or the page's "Resume scan" picks it up.
 }
 
 /** Scan one item, but give up after STEP_BUDGET_MS so the step can still start the next one. */
@@ -199,6 +209,9 @@ export async function runStep(jid: string, uid: string): Promise<void> {
     await store.set(jobKey(uid), { ...job, status: "done", updatedAt: new Date().toISOString() });
     return;
   }
+  // Mark the step as begun: if it then dies without a result, the job shows
+  // it got this far (a step that never started has no stepStartedAt for its item).
+  await store.set(jobKey(uid), { ...job, stepStartedAt: new Date().toISOString(), stepItem: item.id }).catch(() => {});
   // Whatever goes wrong with this item, record it and go on to the next:
   // a step that ends without calling finish() stops the whole scan.
   let result: JobResult;

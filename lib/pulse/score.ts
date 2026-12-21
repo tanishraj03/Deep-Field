@@ -2,7 +2,9 @@ import type { NicheScan, Post, SourceId, Topic, TopicMetrics, TopicVerdict } fro
 import { compact, noEmDash } from "@/lib/utils";
 import { hash, jaccard, terms } from "@/lib/utils";
 import { languageOf, topicLanguage } from "@/lib/language";
+import { CURRENT_DAYS, isCurrent } from "@/lib/view";
 import type { Draft } from "./cluster";
+import { trendBoost, trendEvidence } from "./trending";
 
 /** One post's reaction: comments, upvotes or likes, and views at 100 to one. */
 export function engagementOf(p: Post): number {
@@ -148,8 +150,14 @@ export function verdictOf(t: Pick<Topic, "heat" | "virality" | "heatDelta" | "is
   const reasons: { w: number; text: string }[] = [];
   let score = 0.45 * t.virality + 0.3 * t.heat;
 
+  const trend = trendEvidence(posts);
+  if (trend.platforms) {
+    score += Math.min(12, trend.platforms * 5);
+    reasons.push({ w: 4, text: trend.platforms > 1 ? `Trending on ${trend.platforms} platforms: ${trend.lines[0]}` : `Trending: ${trend.lines[0]}` });
+  }
+
   if (m.perHour >= 500) reasons.push({ w: 3, text: `Spreading fast: ~${compact(m.perHour)} reactions an hour` });
-  else if (m.perHour < 20) reasons.push({ w: 2, text: `Slow reaction: under 20 interactions an hour` });
+  else if (m.perHour < 20 && !trend.platforms) reasons.push({ w: 2, text: `Slow reaction: under 20 interactions an hour` });
   else reasons.push({ w: 0, text: `~${compact(m.perHour)} reactions an hour` });
 
   // "New" is weak evidence, a re-scan can rename a topic, so it only helps
@@ -168,7 +176,8 @@ export function verdictOf(t: Pick<Topic, "heat" | "virality" | "heatDelta" | "is
     score -= 8;
     reasons.push({ w: 2, text: `Already crowded: ${videos.length} videos with ${compact(videoViews)} views` });
   }
-  if (m.posts <= 2 && m.communities <= 1) {
+  // A trend with few threads isn't thin: its size is on the other platform.
+  if (m.posts <= 2 && m.communities <= 1 && !trend.platforms) {
     score -= 10;
     reasons.push({ w: 2, text: `Thin: ${m.posts} ${m.posts === 1 ? "thread" : "threads"} in one community` });
   } else if (m.communities >= 5) {
@@ -188,10 +197,14 @@ function scores(posts: Post[], now: number, firstSeen?: string) {
   const metrics = metricsFor(posts, now);
   if (!posts.length) return { metrics, heat: 0, virality: 0 };
   const tired = fatigueOf(posts, firstSeen, now);
+  // Trending on X, Google, the news, Wikipedia, Bluesky or Instagram as well
+  // as in the threads: the conversation has spread, so it is hotter and
+  // spreading faster than its thread counts alone say.
+  const boost = trendBoost(posts);
   return {
     metrics,
-    heat: Math.max(0, heatOf(metrics, posts, now) - tired),
-    virality: Math.max(0, viralityOf(metrics) - tired),
+    heat: Math.min(100, Math.max(0, heatOf(metrics, posts, now) - tired + boost)),
+    virality: Math.min(100, Math.max(0, viralityOf(metrics) - tired + Math.round(boost * 0.6))),
   };
 }
 
@@ -216,6 +229,41 @@ export function fadeWithAge(scan: NicheScan, now = Date.now()): NicheScan {
     byRegion: t.byRegion && { IN: fade(t.byRegion.IN), GLOBAL: fade(t.byRegion.GLOBAL) },
   }));
   return { ...scan, topics: topics.sort((a, b) => b.heat - a.heat) };
+}
+
+/** How many of each niche's current topics are "make now", and how many more are "worth testing", whatever their absolute scores. */
+export const MAKE_PER_NICHE = 3;
+export const TEST_PER_NICHE = 3;
+
+/**
+ * Make / test / skip within the niche. The absolute cut (callOf) is the same
+ * for every niche, so a quiet niche never had anything to make, yet every
+ * niche has a best thing to make today. The niche's strongest current topics
+ * by opportunity score are "make now" and the next are "worth testing"; a
+ * topic that clears the absolute bar keeps its call wherever it ranks, and
+ * one that has gone quiet (lib/view.ts isCurrent) is never recommended.
+ * Run after learning nudges scores, so what creators reported still counts.
+ */
+export function rankCalls(scan: NicheScan, label: string, now = Date.now()): NicheScan {
+  const ranked = scan.topics
+    .filter((t) => t.verdict && isCurrent(t, scan.scannedAt, now))
+    .sort((a, b) => b.verdict.score - a.verdict.score);
+  const place = new Map(ranked.map((t, i) => [t.id, i]));
+  const topics = scan.topics.map((t): Topic => {
+    if (!t.verdict) return t;
+    const i = place.get(t.id);
+    if (i === undefined) {
+      return { ...t, verdict: { ...t.verdict, call: "skip", reasons: [`Gone quiet: no new thread in ${CURRENT_DAYS} days`, ...t.verdict.reasons].slice(0, 3) } };
+    }
+    if (i < MAKE_PER_NICHE && t.verdict.call !== "make") {
+      return { ...t, verdict: { ...t.verdict, call: "make", reasons: [`One of the best things to make in ${label} right now`, ...t.verdict.reasons].slice(0, 3) } };
+    }
+    if (i < MAKE_PER_NICHE + TEST_PER_NICHE && t.verdict.call === "skip") {
+      return { ...t, verdict: { ...t.verdict, call: "test" } };
+    }
+    return t;
+  });
+  return { ...scan, topics };
 }
 
 /**
