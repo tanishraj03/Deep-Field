@@ -75,6 +75,8 @@ export interface Topic {
   isNew: boolean;
   /** When this conversation first appeared on the feed, carried from scan to scan. Older scans lack it. */
   firstSeen?: string;
+  /** When its newest thread was posted: a topic with nothing recent leaves the feed (lib/view.ts isCurrent). Older summaries lack it. */
+  latestAt?: string;
   /** The language most of its threads are in, when not English (lib/language.ts). */
   language?: string;
   /** The title as it was before translation into English. */

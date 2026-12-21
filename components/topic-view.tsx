@@ -7,7 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { NICHE_BY_ID } from "@/lib/niches";
 import type { ContentAngle, NicheScan, Topic } from "@/lib/types";
 import { compact, relativeTime, shortQuery } from "@/lib/utils";
-import { mentionsOf, postsFor, topicIn } from "@/lib/view";
+import { CURRENT_DAYS, isCurrent, mentionsOf, postsFor, topicIn } from "@/lib/view";
 import { RankBars } from "./charts";
 import { PostRow } from "./post-row";
 import { useRegion } from "./region";
@@ -141,7 +141,10 @@ export function TopicView({ topic, scan }: { topic: Topic; scan: NicheScan }) {
         <Card className="p-5">
           <div className="mb-2 flex items-baseline justify-between">
             <Eyebrow>The threads · {posts.length}</Eyebrow>
-            <span className="text-[0.6875rem] text-faint">scanned {relativeTime(scan.scannedAt)}</span>
+            <span className="text-[0.6875rem] text-faint">
+              {!isCurrent(topic, scan.scannedAt) && <span className="text-fall">no thread in {CURRENT_DAYS} days, off the feed · </span>}
+              scanned {relativeTime(scan.scannedAt)}
+            </span>
           </div>
           {posts.length
             ? posts.map((p) => <PostRow key={p.id} post={p} quote={best.get(p.id)} />)

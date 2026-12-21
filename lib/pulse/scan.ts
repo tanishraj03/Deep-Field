@@ -18,7 +18,7 @@ import { approvedCommunities, withApproved } from "@/lib/suggestions";
 import type { CommunityVolume, NicheScan, Post, Signal, SignalsScan, SourceRun, Topic, WebMentions } from "@/lib/types";
 import { pool, shortQuery } from "@/lib/utils";
 import { attachLeftovers, clusterByRules, clusterWithAI, type Draft } from "./cluster";
-import { buildTopics, recencyWeight, rescore } from "./score";
+import { buildTopics, fadeWithAge, recencyWeight, rescore } from "./score";
 import { buildCreators } from "./creators";
 import { translateTopics } from "./translate";
 
@@ -27,7 +27,7 @@ export const summaryKey = (niche: string) => `summary:${niche}`;
 export const SIGNALS_KEY = "signals";
 
 /** Bump when scoring changes, so stored summaries are re-scored from their full scans. */
-const SCORE_VERSION = 7;
+const SCORE_VERSION = 8;
 
 /**
  * A scan cut down to what the Pulse board shows, no posts, angles or
@@ -363,7 +363,7 @@ export async function loadPulse(): Promise<Pulse> {
     store.get<SignalsScan>(SIGNALS_KEY),
     learningOrNull(),
   ]);
-  const scans = inOrder(docs.map((d) => rescore(d.value)));
+  const scans = inOrder(docs.map((d) => fadeWithAge(rescore(d.value))));
   const value = { scans: learned ? applyLearning(scans, learned) : scans, signals: signals?.value ?? null };
   fullCache = { at: Date.now(), value };
   return value;
@@ -392,7 +392,7 @@ export async function loadSummaries(): Promise<Pulse> {
       await store.set(summaryKey(n.id), summary).catch(() => {});
     });
   }
-  const scans = inOrder([...have.values()]);
+  const scans = inOrder([...have.values()].map((s) => fadeWithAge(s)));
   // What creators reported back nudges verdicts as they are read (lib/feedback.ts).
   const value = { scans: learned ? applyLearning(scans, learned) : scans, signals: signals?.value ?? null };
   summariesCache = { at: Date.now(), value };
@@ -402,6 +402,6 @@ export async function loadSummaries(): Promise<Pulse> {
 export async function loadScan(nicheId: string): Promise<NicheScan | null> {
   const [doc, learned] = await Promise.all([store.get<NicheScan>(scanKey(nicheId)), learningOrNull()]);
   if (!doc) return null;
-  const scan = rescore(doc.value);
+  const scan = fadeWithAge(rescore(doc.value));
   return learned ? applyLearning([scan], learned)[0] : scan;
 }

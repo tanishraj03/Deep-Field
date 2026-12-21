@@ -5,7 +5,7 @@ import { loadPulse } from "@/lib/pulse/scan";
 import { readThread } from "@/lib/sources/reddit";
 import type { NicheScan, Post, RegionFilter, Topic } from "@/lib/types";
 import { compact, relativeTime, truncate } from "@/lib/utils";
-import { commentIndex, mentionsOf } from "@/lib/view";
+import { commentIndex, currentTopics, mentionsOf } from "@/lib/view";
 import type { ToolDef } from "./client";
 
 /** The assistant's tools. Each one reads the same data the interface shows. */
@@ -115,7 +115,7 @@ async function getTrending(args: { niche?: string; region?: RegionFilter; limit?
     return { note: args.niche ? `No scan yet for ${nicheLabel(args.niche)}. Suggest running a scan from Pulse, or use research_topic.` : "No scans yet. Suggest running a scan from Pulse." };
   }
   const topics = scans
-    .flatMap((s) => s.topics.filter((t) => inRegion(t, region)).map((t) => ({ t, s })))
+    .flatMap((s) => currentTopics(s).filter((t) => inRegion(t, region)).map((t) => ({ t, s })))
     .sort((a, b) => b.t.heat - a.t.heat)
     .slice(0, limit);
   const signals = (pulse.signals?.signals ?? [])

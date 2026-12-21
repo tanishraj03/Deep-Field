@@ -5,7 +5,7 @@ import { ArrowBigUp, Eye, Languages, MessageSquare, Users } from "lucide-react";
 import { regionWords } from "@/lib/language";
 import { nicheLabel } from "@/lib/niches";
 import type { RegionFilter, SourceId, Topic } from "@/lib/types";
-import { cn, compact } from "@/lib/utils";
+import { cn, compact, relativeTime } from "@/lib/utils";
 import { mentionsOf, topicIn } from "@/lib/view";
 import { Badge, Card, Delta, Heat, Metric, RegionSplit, SourceTag, VerdictBadge, ViralityChip } from "./ui";
 
@@ -56,6 +56,7 @@ export function TopicCard({ topic, region, showNiche, rank, className }: { topic
             )}
             <Delta isNew={topic.isNew} delta={topic.heatDelta} />
             <VerdictBadge verdict={topic.verdict} />
+            {topic.latestAt && <span title="When its newest thread was posted">latest {relativeTime(topic.latestAt)}</span>}
           </div>
           <Heat value={heat} />
         </div>
@@ -99,6 +100,7 @@ export function TopicRow({ topic, region }: { topic: Topic; region: RegionFilter
           {topic.language && <span>{topic.language} ·</span>}
           <span className="num">{metrics.posts} posts</span>
           {metrics.comments > 0 && <span className="num">· {metrics.comments.toLocaleString("en-US")} comments</span>}
+          {topic.latestAt && <span>· latest {relativeTime(topic.latestAt)}</span>}
           {topic.isNew && <span className="text-accent">· new</span>}
           {topic.verdict?.call === "make" && <span className="text-rise">· make now</span>}
         </p>

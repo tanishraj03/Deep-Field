@@ -198,6 +198,27 @@ function scores(posts: Post[], now: number, firstSeen?: string) {
 const regional = scores;
 
 /**
+ * Heat and virality as of now, not as of the scan. A scan is scored at the
+ * moment it read the posts, so a niche that hasn't been rescanned would keep
+ * last month's heat and outrank today's conversations. A day old, a scan
+ * counts in full; after that its scores halve every two days, the same pace
+ * recencyWeight fades a thread. Done on read, so summaries (which carry no
+ * posts to re-score) fade too.
+ */
+export function fadeWithAge(scan: NicheScan, now = Date.now()): NicheScan {
+  const hours = (now - Date.parse(scan.scannedAt)) / HOUR;
+  if (!(hours > 24)) return scan;
+  const k = Math.pow(0.5, (hours - 24) / 48);
+  const fade = <T extends { heat: number; virality: number }>(x: T): T =>
+    ({ ...x, heat: Math.round(x.heat * k), virality: Math.round(x.virality * k) });
+  const topics = scan.topics.map((t) => ({
+    ...fade(t),
+    byRegion: t.byRegion && { IN: fade(t.byRegion.IN), GLOBAL: fade(t.byRegion.GLOBAL) },
+  }));
+  return { ...scan, topics: topics.sort((a, b) => b.heat - a.heat) };
+}
+
+/**
  * Re-score a stored scan with the current formulas. Scans are kept for hours
  * and formulas change; scoring on read keeps every screen on one scale.
  */
@@ -208,9 +229,11 @@ export function rescore(scan: NicheScan): NicheScan {
     const posts = t.postIds.map((id) => byId.get(id)).filter((p): p is Post => !!p);
     if (!posts.length) return t;
     const { metrics, heat, virality } = scores(posts, now, t.firstSeen);
+    const times = posts.map((p) => (p.createdAt ? Date.parse(p.createdAt) : NaN)).filter(Number.isFinite);
     // Text written before the no-em-dash rule is cleaned as it is read.
     const scored = {
       ...t, metrics, heat, virality,
+      latestAt: times.length ? new Date(Math.max(...times)).toISOString() : t.latestAt,
       // A translated title names the language it came from, even when most threads are English.
       language: topicLanguage(posts.map((p) => p.title)) ?? (t.originalTitle ? languageOf(t.originalTitle) : undefined),
       title: noEmDash(t.title), summary: noEmDash(t.summary), whyNow: noEmDash(t.whyNow),

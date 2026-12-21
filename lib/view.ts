@@ -9,8 +9,25 @@ export function topicIn(t: Topic, region: RegionFilter): { metrics: TopicMetrics
 
 export type RankBy = "heat" | "virality";
 
+/**
+ * A topic stays on the feed while its newest thread is at most this old.
+ * The Reddit archive the scans read runs days behind live Reddit, so a
+ * tighter window would empty the feed; with live Reddit (API keys) it can
+ * come down to 3.
+ */
+export const CURRENT_DAYS = 5;
+
+/** Is this topic still news? Judged by its newest thread, or by its scan for older summaries that don't record one. */
+export function isCurrent(t: Pick<Topic, "latestAt">, scannedAt: string, now = Date.now()): boolean {
+  return now - Date.parse(t.latestAt ?? scannedAt) <= CURRENT_DAYS * 86_400_000;
+}
+
+/** A scan's topics that are still current. Lists use this; a topic's own page still finds the rest by id. */
+export const currentTopics = (scan: Pick<NicheScan, "topics" | "scannedAt">, now = Date.now()): Topic[] =>
+  scan.topics.filter((t) => isCurrent(t, scan.scannedAt, now));
+
 export function visibleTopics(scan: NicheScan, region: RegionFilter, rankBy: RankBy = "heat"): Topic[] {
-  return rankTopics(scan.topics.filter((t) => topicIn(t, region).metrics.posts > 0), region, rankBy);
+  return rankTopics(currentTopics(scan).filter((t) => topicIn(t, region).metrics.posts > 0), region, rankBy);
 }
 
 export function rankTopics(topics: Topic[], region: RegionFilter, rankBy: RankBy = "heat"): Topic[] {

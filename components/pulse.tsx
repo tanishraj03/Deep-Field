@@ -9,7 +9,7 @@ import type { FeedPrefs } from "@/lib/prefs";
 import type { Researched } from "@/lib/research";
 import type { NicheScan, RegionFilter, Signal, SignalsScan, SourceId } from "@/lib/types";
 import { cn, compact, relativeTime } from "@/lib/utils";
-import { bestOf, mentionsOf, topicIn, visibleTopics, volumeRows, weeklyPosts, type RankBy } from "@/lib/view";
+import { bestOf, CURRENT_DAYS, currentTopics, mentionsOf, topicIn, visibleTopics, volumeRows, weeklyPosts, type RankBy } from "@/lib/view";
 import { DailyBars, RankBars, Sparkline } from "./charts";
 import { useRegion } from "./region";
 import { SuggestCommunity } from "./suggest-community";
@@ -497,8 +497,10 @@ function NicheDetail({ admin, scan, region, spiking, rankBy, rankSwitch }: {
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 3xl:grid-cols-4">
           {topics.map((t, i) => <TopicCard key={t.id} topic={t} region={region} rank={i + 1} />)}
         </div>
-      ) : (
+      ) : currentTopics(scan).length ? (
         <EmptyState icon={Radar} title="No conversations in this region" body="Switch the region filter to see what the rest of the internet is saying." />
+      ) : (
+        <EmptyState icon={Radar} title="Nothing current here" body={`None of ${n.label}'s conversations has had a new thread in the last ${CURRENT_DAYS} days. The daily scan refreshes it, or press Rescan.`} />
       )}
 
       {spiking}

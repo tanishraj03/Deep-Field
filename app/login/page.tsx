@@ -7,6 +7,7 @@ import { googleConfigured, safeNext } from "@/lib/auth/google";
 import { NICHES, nicheLabel } from "@/lib/niches";
 import { loadSummaries } from "@/lib/pulse/scan";
 import { compact } from "@/lib/utils";
+import { currentTopics } from "@/lib/view";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Sign in" };
@@ -15,7 +16,7 @@ export const metadata = { title: "Sign in" };
 async function previewTopics(): Promise<{ topics: PreviewTopic[]; total: number; views: number; comments: number }> {
   const pulse = await loadSummaries().catch(() => null);
   if (!pulse) return { topics: [], total: 0, views: 0, comments: 0 };
-  const all = pulse.scans.flatMap((s) => s.topics);
+  const all = pulse.scans.flatMap((s) => currentTopics(s));
   const topics = [...all]
     .sort((a, b) => b.heat - a.heat)
     .slice(0, 12)
